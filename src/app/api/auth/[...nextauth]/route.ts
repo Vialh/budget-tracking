@@ -54,6 +54,7 @@ export async function POST(request: NextRequest, context: Context) {
       "code",
       "csrfToken",
       "callbackUrl",
+      "redirect",
       "json",
     ]);
     const seen = new Set<string>();
