@@ -29,7 +29,7 @@ Run `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toStri
 
 ### Database privileges and recovery
 
-Run the following as the database owner. Create role passwords through Neon and replace the database name in the `GRANT CONNECT` statement if needed. Run migrations as `budgetly_migrate`. Grant the app role only the listed table privileges, after migrations, and repeat grants for any new tables. The app role has no migration-table access.
+Run the following as the database owner. Create role passwords through Neon and replace the database name in the `GRANT CONNECT` statement if needed. Run migrations as `budgetly_migrate`. The initial migrations grant table access to the standard `budgetly_app` role when it exists. Apply the explicit table grants after migration if you used a different runtime role or created it later. Repeat grants for any new tables. The app role has no migration-table access.
 
 ```sql
 CREATE ROLE budgetly_migrate LOGIN;
@@ -51,7 +51,7 @@ Use Neon point-in-time restore with a retention window appropriate for your acco
 
 1. Import the private GitHub repository in Vercel. Use the Next.js preset and Node.js 22 or 24.
 2. Add the required environment variables under **Settings → Environment Variables**. Give Preview and Production distinct databases, Redis instances, and secrets. Build access to the migration role is required because the build applies Prisma migrations before compiling Next.js.
-3. Use a stable HTTPS origin for each environment that needs functional authentication. Set `NEXTAUTH_URL` to that origin. Set up the database roles. Apply the initial migration once so the runtime-role table grants can be applied before enabling traffic.
+3. Use a stable HTTPS origin for each environment that needs functional authentication. Set `NEXTAUTH_URL` to that origin. Set up the database roles. Create the runtime role before building so the migration can grant it the app table privileges.
 4. Deploy and confirm the two Vercel Cron schedules. They run once daily in UTC, which affects the timing of bill alerts and daily recurring entries.
 5. Verify registration, email delivery, password reset, 2FA, transaction entry, reports, and recurring entries using a test account and a dedicated database branch.
 
