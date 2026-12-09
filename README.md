@@ -11,19 +11,19 @@ Budgetly is a personal budgeting app for tracking income, expenses, account tran
 
 ### Environment variables
 
-| Variable                                         | Use                                                                                                     |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| DATABASE_URL                                     | Pooled Neon connection with the runtime role. Require TLS.                                              |
-| DIRECT_URL                                       | Direct Neon connection with the migration role. Require TLS.                                            |
-| DATABASE_POOL_MAX                                | Optional connection pool size from 1 to 10. Defaults to 3 per running instance.                         |
-| NEXTAUTH_URL                                     | Exact public origin, without a trailing slash. HTTPS on Vercel.                                         |
-| NEXTAUTH_SECRET                                  | Random session signing/encryption and auth-key secret. Use at least 32 random bytes.                    |
-| ENCRYPTION_KEY                                   | Separate 32-byte random key encoded as standard Base64.                                                 |
-| CRON_SECRET                                      | Separate random bearer secret. Use at least 32 random bytes.                                            |
-| UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN | Upstash Redis REST credentials for per-user and IP rate limits.                                         |
-| RESEND_API_KEY, EMAIL_FROM                       | Sending-only Resend API key and a verified sender email address.                                        |
-| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional transaction extraction. Without the key, users can enter entries manually.                     |
-| SENTRY_DSN                                       | Optional server error monitoring. Personal data and raw exception messages are stripped before sending. |
+| Variable                                         | Use                                                                                                                                                      |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DATABASE_URL                                     | Pooled Neon connection with the runtime role. Require TLS.                                                                                               |
+| DIRECT_URL                                       | Direct Neon connection with the migration role. Require TLS.                                                                                             |
+| DATABASE_POOL_MAX                                | Optional connection pool size from 1 to 10. Defaults to 3 per running instance.                                                                          |
+| NEXTAUTH_URL                                     | Exact public origin, without a trailing slash. HTTPS on Vercel.                                                                                          |
+| NEXTAUTH_SECRET                                  | Random session signing/encryption and auth-key secret. Use at least 32 random bytes.                                                                     |
+| ENCRYPTION_KEY                                   | Separate 32-byte random key encoded as standard Base64.                                                                                                  |
+| CRON_SECRET                                      | Separate random bearer secret. Use at least 32 random bytes.                                                                                             |
+| UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN | Upstash Redis REST credentials for per-user and IP rate limits. With Vercel Marketplace, use the managed `KV_REST_API_URL` and `KV_REST_API_TOKEN` pair. |
+| RESEND_API_KEY, EMAIL_FROM                       | Sending-only Resend API key and a verified sender email address.                                                                                         |
+| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional transaction extraction. Without the key, users can enter entries manually.                                                                      |
+| SENTRY_DSN                                       | Optional server error monitoring. Personal data and raw exception messages are stripped before sending.                                                  |
 
 Run `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))"` separately for each secret. Move values directly into your password manager and deployment environment.
 

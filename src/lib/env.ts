@@ -50,17 +50,28 @@ const schema = z.object({
   ALLOW_SEED: optional(z.literal("1")),
 });
 
+export function parseEnv(source: Readonly<Record<string, string | undefined>>) {
+  const useVercelRedis =
+    !source.UPSTASH_REDIS_REST_URL && !source.UPSTASH_REDIS_REST_TOKEN;
+  const values = useVercelRedis
+    ? {
+        ...source,
+        UPSTASH_REDIS_REST_URL: source.KV_REST_API_URL,
+        UPSTASH_REDIS_REST_TOKEN: source.KV_REST_API_TOKEN,
+      }
+    : source;
+  const result = schema.safeParse(values);
+  if (!result.success) {
+    const fields = result.error.issues
+      .map((issue) => issue.path.join("."))
+      .join(", ");
+    throw new Error(`Invalid Budgetly environment variables (${fields})`);
+  }
+  return result.data;
+}
+
 let cached: z.output<typeof schema> | undefined;
 export function env() {
-  if (!cached) {
-    const result = schema.safeParse(process.env);
-    if (!result.success) {
-      const fields = result.error.issues
-        .map((issue) => issue.path.join("."))
-        .join(", ");
-      throw new Error(`Invalid Budgetly environment variables (${fields})`);
-    }
-    cached = Object.freeze(result.data);
-  }
+  cached ??= Object.freeze(parseEnv(process.env));
   return cached;
 }
