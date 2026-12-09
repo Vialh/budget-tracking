@@ -1,0 +1,69 @@
+{
+  "name": "budgetly",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "node --import tsx scripts/validate-env.ts && prisma migrate deploy && next build",
+    "build:check": "next build",
+    "start": "next start",
+    "postinstall": "prisma generate",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "format": "prettier --write .",
+    "db:seed": "tsx prisma/seed.ts",
+    "prestart": "node --import tsx scripts/validate-env.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.18.0",
+    "@next/env": "16.5.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "@radix-ui/react-slot": "1.5.3",
+    "@sentry/nextjs": "11.24.0",
+    "@upstash/ratelimit": "2.2.4",
+    "@upstash/redis": "1.41.1",
+    "bcryptjs": "3.0.3",
+    "clsx": "2.1.1",
+    "lucide-react": "1.89.0",
+    "next": "16.5.1",
+    "next-auth": "4.24.15",
+    "otplib": "12.0.1",
+    "papaparse": "5.7.1",
+    "pdf-lib": "1.17.1",
+    "prisma": "7.10.1",
+    "qrcode": "1.5.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-hook-form": "7.93.0",
+    "recharts": "3.11.3",
+    "resend": "6.43.0",
+    "sharp": "0.35.6",
+    "tailwind-merge": "3.7.3",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.4",
+    "@types/node": "22.20.7",
+    "@types/papaparse": "5.5.2",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.1",
+    "eslint-plugin-security": "4.2.1",
+    "prettier": "3.10.2",
+    "tailwindcss": "4.3.4",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
+  }
+}

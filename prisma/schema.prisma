@@ -1,0 +1,308 @@
+generator client {
+  provider = "prisma-client"
+  output = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider  = "postgresql"
+}
+
+enum TokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+  CHANGE_EMAIL
+}
+
+enum AccountType {
+  cash
+  bank
+  ewallet
+  credit_card
+}
+
+enum CategoryType {
+  income
+  expense
+}
+
+enum EntryType {
+  income
+  expense
+  transfer
+}
+
+enum EntrySource {
+  manual
+  paste
+  receipt
+  csv
+  recurring
+}
+
+enum EntryStatus {
+  confirmed
+  pending
+}
+
+enum Frequency {
+  daily
+  weekly
+  monthly
+  yearly
+}
+
+model User {
+  id                         String    @id @default(uuid()) @db.Uuid
+  name                       String    @db.VarChar(80)
+  email                      String    @unique @db.VarChar(254)
+  emailVerified              DateTime?
+  passwordHash               String
+  failedLogins               Int       @default(0)
+  lockedUntil                DateTime?
+  lockoutCount               Int       @default(0)
+  sessionVersion             Int       @default(0)
+  totpSecretEncrypted        String?
+  totpEnabled                Boolean   @default(false)
+  lastTotpStep               Int?
+  pendingTotpSecretEncrypted String?
+  pendingTotpExpiresAt       DateTime?
+  currency                   String    @default("USD") @db.VarChar(3)
+  locale                     String    @default("en-US") @db.VarChar(35)
+  theme                      String    @default("system") @db.VarChar(10)
+  notificationsEnabled       Boolean   @default(true)
+  onboarded                  Boolean   @default(false)
+  onboardedAt                DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+  authSessions               AuthSession[]
+  backupCodes                BackupCode[]
+  tokens                     VerificationToken[]
+  accounts                   Account[]
+  categories                 Category[]
+  transactions               Transaction[]
+  budgets                    Budget[]
+  recurringRules             RecurringRule[]
+  goals                      SavingsGoal[]
+  contributions              GoalContribution[]
+  categoryRules              CategoryRule[]
+  notifications              Notification[]
+  audits                     AuditLog[]
+}
+
+model BackupCode {
+  id        String @id @default(uuid()) @db.Uuid
+  userId    String @db.Uuid
+  codeHash  String
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+}
+
+model VerificationToken {
+  id          String       @id @default(uuid()) @db.Uuid
+  userId      String       @db.Uuid
+  purpose     TokenPurpose
+  tokenHash   String       @unique
+  expiresAt   DateTime
+  targetEmail String?      @db.VarChar(254)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, purpose])
+  @@index([expiresAt])
+}
+
+model Account {
+  id                 String          @id @default(uuid()) @db.Uuid
+  userId             String          @db.Uuid
+  name               String          @db.VarChar(40)
+  type               AccountType
+  openingBalance     Int             @default(0)
+  archivedAt         DateTime?
+  createdAt          DateTime        @default(now())
+  user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions       Transaction[]   @relation("EntryAccount")
+  incoming           Transaction[]   @relation("EntryDestination")
+  recurring          RecurringRule[] @relation("RuleAccount")
+  recurringIncoming  RecurringRule[] @relation("RuleDestination")
+
+  @@unique([userId, id])
+}
+
+model Category {
+  id           String          @id @default(uuid()) @db.Uuid
+  userId       String          @db.Uuid
+  name         String          @db.VarChar(40)
+  type         CategoryType
+  color        String          @db.VarChar(7)
+  icon         String          @db.VarChar(32)
+  parentId     String?         @db.Uuid
+  createdAt    DateTime        @default(now())
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       Category?       @relation("Subcategories",fields: [userId,parentId], references: [userId,id], onDelete: NoAction)
+  children     Category[]      @relation("Subcategories")
+  transactions Transaction[]
+  budgets      Budget[]
+  recurring    RecurringRule[]
+  rules        CategoryRule[]
+
+  @@unique([userId,id])
+  @@index([userId,type])
+}
+
+model Transaction {
+  id                String       @id @default(uuid()) @db.Uuid
+  userId            String       @db.Uuid
+  type              EntryType
+  amount            Int
+  date              DateTime     @db.Date
+  merchant          String?      @db.VarChar(120)
+  note              String?      @db.VarChar(500)
+  categoryId        String?      @db.Uuid
+  accountId         String       @db.Uuid
+  transferAccountId String?      @db.Uuid
+  source            EntrySource  @default(manual)
+  status            EntryStatus  @default(confirmed)
+  recurringRuleId   String?      @db.Uuid
+  importKey         String?      @db.VarChar(128)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category          Category?    @relation(fields: [userId,categoryId], references: [userId,id], onDelete: NoAction)
+  account           Account      @relation("EntryAccount",fields: [userId,accountId], references: [userId,id], onDelete: NoAction)
+  transferAccount   Account?     @relation("EntryDestination",fields: [userId,transferAccountId], references: [userId,id], onDelete: NoAction)
+  recurringRule     RecurringRule? @relation(fields: [userId,recurringRuleId], references: [userId,id], onDelete: NoAction)
+
+  @@unique([userId,importKey])
+  @@index([userId,date])
+  @@index([userId,date(sort: Desc),createdAt(sort: Desc),id], map: "Transaction_owner_history_idx")
+  @@index([userId,id], map: "Transaction_owner_export_idx")
+  @@index([userId,categoryId])
+}
+
+model Budget {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  month      DateTime  @db.Date
+  categoryId String?   @db.Uuid
+  scope      String    @db.VarChar(36)
+  limit      Int
+  rollover   Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   Category? @relation(fields: [userId,categoryId], references: [userId,id], onDelete: NoAction)
+
+  @@unique([userId,month,scope])
+  @@index([userId,categoryId])
+}
+
+model RecurringRule {
+  id                String       @id @default(uuid()) @db.Uuid
+  userId            String       @db.Uuid
+  name              String       @db.VarChar(80)
+  type              EntryType
+  amount            Int
+  merchant          String?      @db.VarChar(120)
+  note              String?      @db.VarChar(500)
+  categoryId        String?      @db.Uuid
+  accountId         String       @db.Uuid
+  transferAccountId String?      @db.Uuid
+  frequency         Frequency
+  startDate         DateTime     @db.Date
+  nextRunAt         DateTime     @db.Date
+  lastRunAt         DateTime?
+  endDate           DateTime?    @db.Date
+  active            Boolean      @default(true)
+  remindDays        Int          @default(3)
+  createdAt         DateTime     @default(now())
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category          Category?    @relation(fields: [userId,categoryId], references: [userId,id], onDelete: NoAction)
+  account           Account      @relation("RuleAccount",fields: [userId,accountId], references: [userId,id], onDelete: NoAction)
+  transferAccount   Account?     @relation("RuleDestination",fields: [userId,transferAccountId], references: [userId,id], onDelete: NoAction)
+  transactions      Transaction[]
+
+  @@unique([userId,id])
+  @@index([active,nextRunAt])
+  @@index([userId,categoryId])
+}
+
+model SavingsGoal {
+  id            String             @id @default(uuid()) @db.Uuid
+  userId        String             @db.Uuid
+  name          String             @db.VarChar(80)
+  target        Int
+  deadline      DateTime?          @db.Date
+  icon          String             @db.VarChar(32)
+  createdAt     DateTime           @default(now())
+  user          User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contributions GoalContribution[]
+
+  @@unique([userId,id])
+}
+
+model GoalContribution {
+  id     String      @id @default(uuid()) @db.Uuid
+  userId String      @db.Uuid
+  goalId String      @db.Uuid
+  amount Int
+  date   DateTime    @db.Date
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal   SavingsGoal @relation(fields: [userId,goalId], references: [userId,id], onDelete: Cascade)
+
+  @@index([userId,date])
+  @@index([userId,goalId])
+}
+
+model CategoryRule {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  merchant   String   @db.VarChar(120)
+  categoryId String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [userId,categoryId], references: [userId,id], onDelete: NoAction)
+
+  @@unique([userId,merchant])
+  @@index([userId,categoryId])
+}
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  kind      String    @db.VarChar(24)
+  message   String    @db.VarChar(280)
+  dedupeKey String    @db.VarChar(128)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId,dedupeKey])
+  @@index([userId,createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  event     String   @db.VarChar(48)
+  ip        String?  @db.VarChar(64)
+  userAgent String?  @db.VarChar(256)
+  metadata  Json?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId,createdAt])
+  @@index([userId,id], map: "AuditLog_owner_export_idx")
+}
+
+model AuthSession {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  sessionVersion Int
+  ip             String?  @db.VarChar(64)
+  userAgent      String?  @db.VarChar(256)
+  createdAt      DateTime @default(now())
+  lastSeenAt     DateTime @default(now())
+  expiresAt      DateTime
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sessionVersion, expiresAt])
+}

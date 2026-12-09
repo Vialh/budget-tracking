@@ -1,0 +1,7 @@
+{
+  "framework": "nextjs",
+  "crons": [
+    { "path": "/api/cron/recurring", "schedule": "10 1 * * *" },
+    { "path": "/api/cron/reminders", "schedule": "30 1 * * *" }
+  ]
+}

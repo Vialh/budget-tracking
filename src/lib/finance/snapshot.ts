@@ -1,0 +1,332 @@
+import type { Prisma } from "@/generated/prisma/client";
+import { z } from "zod";
+import { db } from "@/lib/db";
+import { calculateBudgets } from "./budget-math";
+import {
+  financeDate,
+  type FinanceSnapshot,
+  type FinanceTransactionPage,
+} from "./contracts";
+import { FinanceAccessError } from "./ownership";
+
+const transactionFields = {
+  id: true,
+  type: true,
+  amount: true,
+  merchant: true,
+  note: true,
+  date: true,
+  categoryId: true,
+  accountId: true,
+  transferAccountId: true,
+  source: true,
+  status: true,
+  createdAt: true,
+} satisfies Prisma.TransactionSelect;
+
+type TransactionRecord = Prisma.TransactionGetPayload<{
+  select: typeof transactionFields;
+}>;
+const pageSize = 500;
+const transactionOrder = [
+  { date: "desc" },
+  { createdAt: "desc" },
+  { id: "asc" },
+] satisfies Prisma.TransactionOrderByWithRelationInput[];
+const cursorFields = z.tuple([
+  financeDate,
+  z.iso.datetime({ precision: 3 }),
+  z.uuid(),
+]);
+
+export class InvalidTransactionCursor extends Error {}
+
+function decodeCursor(cursor: string) {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(cursor))
+    throw new InvalidTransactionCursor();
+  try {
+    const value = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    const [date, createdAt, id] = cursorFields.parse(value);
+    return { date: new Date(date), createdAt: new Date(createdAt), id };
+  } catch {
+    throw new InvalidTransactionCursor();
+  }
+}
+
+function toTransactionPage(
+  entries: TransactionRecord[],
+  limit: number,
+): FinanceTransactionPage {
+  const page = entries.slice(0, limit);
+  const last = entries.length > limit ? page.at(-1) : undefined;
+  return {
+    transactions: page.map(({ createdAt: _createdAt, date, ...fields }) => ({
+      ...fields,
+      date: date.toISOString(),
+    })),
+    transactionCursor: last
+      ? Buffer.from(
+          JSON.stringify([
+            last.date.toISOString().slice(0, 10),
+            last.createdAt.toISOString(),
+            last.id,
+          ]),
+        ).toString("base64url")
+      : null,
+  };
+}
+
+function readTransactionPage(userId: string, limit: number, cursor?: string) {
+  const where: Prisma.TransactionWhereInput = { userId };
+  if (cursor !== undefined) {
+    const { date, createdAt, id } = decodeCursor(cursor);
+    where.OR = [
+      { date: { lt: date } },
+      { date, createdAt: { lt: createdAt } },
+      { date, createdAt, id: { gt: id } },
+    ];
+  }
+  return db.transaction.findMany({
+    where,
+    orderBy: transactionOrder,
+    take: limit + 1,
+    select: transactionFields,
+  });
+}
+
+export async function loadTransactionPage(
+  userId: string,
+  cursor: string,
+  limit = pageSize,
+) {
+  return toTransactionPage(
+    await readTransactionPage(userId, limit, cursor),
+    limit,
+  );
+}
+
+const ruleFields = {
+  id: true,
+  name: true,
+  type: true,
+  amount: true,
+  merchant: true,
+  note: true,
+  categoryId: true,
+  accountId: true,
+  transferAccountId: true,
+  frequency: true,
+  startDate: true,
+  nextRunAt: true,
+  endDate: true,
+  active: true,
+  remindDays: true,
+} satisfies Prisma.RecurringRuleSelect;
+
+export const budgetFields = {
+  id: true,
+  month: true,
+  categoryId: true,
+  limit: true,
+  rollover: true,
+} satisfies Prisma.BudgetSelect;
+
+export async function loadFinanceSnapshot(
+  userId: string,
+  limit = pageSize,
+): Promise<FinanceSnapshot> {
+  const where = { userId };
+  const confirmed = { userId, status: "confirmed" } as const;
+  const [
+    user,
+    accounts,
+    categories,
+    entries,
+    budgets,
+    goals,
+    contributions,
+    notifications,
+    rules,
+    categoryRules,
+    accountActivity,
+    accountIncoming,
+    expenseGroups,
+  ] = await db.$transaction(
+    [
+      db.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          currency: true,
+          locale: true,
+          theme: true,
+          onboarded: true,
+          onboardedAt: true,
+          notificationsEnabled: true,
+        },
+      }),
+      db.account.findMany({
+        where,
+        orderBy: [
+          { archivedAt: { sort: "asc", nulls: "first" } },
+          { createdAt: "asc" },
+        ],
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          openingBalance: true,
+          archivedAt: true,
+        },
+      }),
+      db.category.findMany({
+        where,
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          color: true,
+          icon: true,
+          parentId: true,
+        },
+      }),
+      readTransactionPage(userId, limit),
+      db.budget.findMany({
+        where,
+        orderBy: [{ month: "asc" }, { scope: "asc" }],
+        select: budgetFields,
+      }),
+      db.savingsGoal.findMany({
+        where,
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          name: true,
+          target: true,
+          deadline: true,
+          icon: true,
+        },
+      }),
+      db.goalContribution.groupBy({
+        where,
+        by: ["goalId"],
+        orderBy: { goalId: "asc" },
+        _sum: { amount: true },
+      }),
+      db.notification.findMany({
+        where,
+        take: 100,
+        orderBy: [
+          { readAt: { sort: "desc", nulls: "first" } },
+          { createdAt: "desc" },
+        ],
+        select: {
+          id: true,
+          kind: true,
+          message: true,
+          readAt: true,
+          createdAt: true,
+        },
+      }),
+      db.recurringRule.findMany({
+        where,
+        orderBy: { nextRunAt: "asc" },
+        select: ruleFields,
+      }),
+      db.categoryRule.findMany({
+        where,
+        orderBy: { merchant: "asc" },
+        select: { id: true, merchant: true, categoryId: true },
+      }),
+      db.transaction.groupBy({
+        where: confirmed,
+        by: ["accountId", "type"],
+        orderBy: [{ accountId: "asc" }, { type: "asc" }],
+        _sum: { amount: true },
+      }),
+      db.transaction.groupBy({
+        where: {
+          ...confirmed,
+          type: "transfer",
+          transferAccountId: { not: null },
+        },
+        by: ["transferAccountId"],
+        orderBy: { transferAccountId: "asc" },
+        _sum: { amount: true },
+      }),
+      db.transaction.groupBy({
+        where: { ...confirmed, type: "expense" },
+        by: ["categoryId", "date"],
+        orderBy: [{ categoryId: "asc" }, { date: "asc" }],
+        _sum: { amount: true },
+      }),
+    ],
+    { isolationLevel: "RepeatableRead" },
+  );
+  if (!user) throw new FinanceAccessError("Finance resource is unavailable.");
+
+  const balances = new Map(
+    accounts.map((account) => [account.id, account.openingBalance]),
+  );
+  const goalBalances = new Map(
+    contributions.map((contribution) => [
+      contribution.goalId,
+      contribution._sum?.amount ?? 0,
+    ]),
+  );
+  for (const entry of accountActivity) {
+    const amount = entry._sum?.amount ?? 0;
+    balances.set(
+      entry.accountId,
+      (balances.get(entry.accountId) ?? 0) +
+        (entry.type === "income" ? amount : -amount),
+    );
+  }
+  for (const entry of accountIncoming) {
+    if (entry.transferAccountId) {
+      balances.set(
+        entry.transferAccountId,
+        (balances.get(entry.transferAccountId) ?? 0) +
+          (entry._sum?.amount ?? 0),
+      );
+    }
+  }
+  return {
+    user: { ...user, onboardedAt: user.onboardedAt?.toISOString() ?? null },
+    accounts: accounts.map((account) => ({
+      ...account,
+      archivedAt: account.archivedAt?.toISOString() ?? null,
+      balance: balances.get(account.id) ?? 0,
+    })),
+    categories,
+    ...toTransactionPage(entries, limit),
+    budgets: calculateBudgets(
+      budgets,
+      expenseGroups.map(({ date, categoryId, _sum }) => ({
+        date,
+        categoryId,
+        amount: _sum?.amount ?? 0,
+      })),
+    ),
+    goals: goals.map((goal) => ({
+      ...goal,
+      deadline: goal.deadline?.toISOString() ?? null,
+      balance: goalBalances.get(goal.id) ?? 0,
+    })),
+    notifications: notifications.map((notification) => ({
+      ...notification,
+      readAt: notification.readAt?.toISOString() ?? null,
+      createdAt: notification.createdAt.toISOString(),
+    })),
+    rules: rules.map((rule) => ({
+      ...rule,
+      startDate: rule.startDate.toISOString(),
+      nextRunAt: rule.nextRunAt.toISOString(),
+      endDate: rule.endDate?.toISOString() ?? null,
+    })),
+    categoryRules,
+  };
+}
