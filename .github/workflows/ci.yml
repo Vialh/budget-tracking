@@ -27,7 +27,7 @@ jobs:
       DIRECT_URL: postgresql://budgetly_test:budgetly_ci_ephemeral@localhost:5432/budgetly_test
       BUDGETLY_DB_TEST: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
