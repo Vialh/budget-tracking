@@ -198,6 +198,7 @@ const actions = z.discriminatedUnion("action", [
     .object({
       action: z.literal("settings.save"),
       name: label(80).optional(),
+      incomePreference: z.enum(["student", "employee", "both"]).optional(),
       currency: currency.optional(),
       locale: locale.optional(),
       theme: theme.optional(),
@@ -207,6 +208,7 @@ const actions = z.discriminatedUnion("action", [
   z
     .object({
       action: z.literal("onboarding.complete"),
+      incomePreference: z.enum(["student", "employee", "both"]).optional(),
       currency,
       locale: locale.optional(),
       account: z.object(accountFields).strict(),
@@ -362,6 +364,7 @@ export type FinanceSnapshot = FinanceTransactionPage & {
     locale: string;
     theme: string;
     notificationsEnabled: boolean;
+    incomePreference: string;
     onboarded: boolean;
     onboardedAt?: string | null;
   };

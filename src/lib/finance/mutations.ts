@@ -279,6 +279,7 @@ async function onboard(
   const claimed = await tx.user.updateMany({
     where: { id: userId, onboarded: false },
     data: {
+      incomePreference: action.incomePreference,
       currency: action.currency,
       locale: action.locale,
       onboarded: true,
@@ -302,6 +303,11 @@ async function onboard(
         icon: category.icon,
       })),
     });
+  await ensureIncomeCategories(
+    tx,
+    userId,
+    action.incomePreference ?? "employee",
+  );
   if (action.monthlyBudget) {
     const month = monthAt(new Date());
     await tx.budget.createMany({
@@ -316,6 +322,36 @@ async function onboard(
     });
   }
   return {};
+}
+
+async function ensureIncomeCategories(
+  tx: Tx,
+  userId: string,
+  preference: string,
+) {
+  const names =
+    preference === "student"
+      ? ["Allowance"]
+      : preference === "both"
+        ? ["Allowance", "Salary"]
+        : ["Salary"];
+  for (const name of names) {
+    if (
+      !(await tx.category.findFirst({
+        where: { userId, name, type: "income" },
+      }))
+    ) {
+      await tx.category.create({
+        data: {
+          userId,
+          name,
+          type: "income",
+          color: "#34A878",
+          icon: name === "Salary" ? "briefcase" : "wallet",
+        },
+      });
+    }
+  }
 }
 
 async function saveSettings(
@@ -357,6 +393,7 @@ async function saveSettings(
     await tx.user.updateMany({
       where: { id: userId },
       data: {
+        incomePreference: action.incomePreference,
         name: action.name,
         currency: action.currency,
         locale: action.locale,
@@ -365,6 +402,8 @@ async function saveSettings(
       },
     }),
   );
+  if (action.incomePreference)
+    await ensureIncomeCategories(tx, userId, action.incomePreference);
   return {};
 }
 

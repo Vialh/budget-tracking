@@ -162,6 +162,7 @@ export async function loadFinanceSnapshot(
           currency: true,
           locale: true,
           theme: true,
+          incomePreference: true,
           onboarded: true,
           onboardedAt: true,
           notificationsEnabled: true,

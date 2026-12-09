@@ -211,7 +211,15 @@ export function TransactionEditor({
     const match = snapshot.categories.find(
       (category) => category.type === value && category.id === previous,
     );
-    setValue("categoryId", match?.id ?? "");
+    const defaultName =
+      snapshot.user.incomePreference === "student" ? "Allowance" : "Salary";
+    const preferred =
+      value === "income"
+        ? snapshot.categories.find(
+            (c) => c.type === "income" && c.name === defaultName,
+          )
+        : undefined;
+    setValue("categoryId", preferred?.id ?? match?.id ?? "");
   }
 
   async function save(values: QuickFields) {

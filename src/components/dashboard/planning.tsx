@@ -631,6 +631,9 @@ export function Onboarding({
   onComplete: () => void;
 }) {
   const [step, setStep] = useState(0);
+  const [incomePreference, setIncomePreference] = useState<
+    "student" | "employee" | "both"
+  >("employee");
   const [currency, setCurrency] = useState(snapshot.user.currency);
   const [locale, setLocale] = useState(snapshot.user.locale);
   const [account, setAccount] = useState({
@@ -665,12 +668,17 @@ export function Onboarding({
     try {
       await mutate({
         action: "onboarding.complete",
+        incomePreference,
         currency,
         locale,
         account,
         monthlyBudget,
         categories: suggestedCategories
-          .filter((item) => chosen.includes(item.name))
+          .filter(
+            (item) =>
+              chosen.includes(item.name) &&
+              (item.name !== "Salary" || incomePreference !== "student"),
+          )
           .map((item) => ({ ...item })),
       });
       onComplete();
@@ -724,6 +732,20 @@ export function Onboarding({
       >
         {step === 0 && (
           <div className="bd-form-grid">
+            <Field label="Income preference">
+              <select
+                value={incomePreference}
+                onChange={(e) =>
+                  setIncomePreference(
+                    e.target.value as "student" | "employee" | "both",
+                  )
+                }
+              >
+                <option value="student">Student · Allowance</option>
+                <option value="employee">Employee · Salary</option>
+                <option value="both">Both · Allowance & salary</option>
+              </select>
+            </Field>
             <Field label="Currency">
               <select
                 value={currency}

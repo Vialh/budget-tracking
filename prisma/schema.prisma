@@ -71,6 +71,7 @@ model User {
   locale                     String    @default("en-US") @db.VarChar(35)
   theme                      String    @default("system") @db.VarChar(10)
   notificationsEnabled       Boolean   @default(true)
+  incomePreference           String    @default("employee") @db.VarChar(16)
   onboarded                  Boolean   @default(false)
   onboardedAt                DateTime?
   createdAt                  DateTime  @default(now())

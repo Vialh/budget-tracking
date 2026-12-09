@@ -717,7 +717,13 @@ export function Profile({
       const value = (key: string) => String(data.get(key) ?? "");
       await mutate({
         action: "settings.save",
-        ...(panel === "edit" ? { name: value("name") } : {}),
+        ...(panel === "edit"
+          ? {
+              name: value("name"),
+              incomePreference: value("incomePreference") as
+                "student" | "employee" | "both",
+            }
+          : {}),
         ...(panel === "currency"
           ? { currency: value("currency"), locale: value("locale") }
           : {}),
@@ -875,6 +881,16 @@ export function Profile({
             >
               {panel === "edit" && (
                 <>
+                  <Field label="Income preference">
+                    <select
+                      name="incomePreference"
+                      defaultValue={snapshot.user.incomePreference}
+                    >
+                      <option value="student">Student · Allowance</option>
+                      <option value="employee">Employee · Salary</option>
+                      <option value="both">Both · Allowance & salary</option>
+                    </select>
+                  </Field>
                   <Field label="Name">
                     <input
                       name="name"
