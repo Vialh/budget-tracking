@@ -37,6 +37,8 @@ import {
   type Transaction,
 } from "./ui";
 import { ImportSheet } from "./import";
+import { balanceChanges } from "@/lib/finance/balance";
+import { currencyFormatter } from "./ui";
 
 const types = [
   ["expense", "Expense"],
@@ -179,6 +181,24 @@ export function TransactionEditor({
     },
   });
   const accountId = useWatch({ control, name: "accountId" });
+  const transferAccountId = useWatch({ control, name: "transferAccountId" });
+  const amount = minorUnits(useWatch({ control, name: "amount" }), currency);
+  const wallet = accounts.find((a) => a.id === accountId);
+  const money = currencyFormatter(currency, snapshot.user.locale);
+  const changes = balanceChanges(transaction, {
+    accountId,
+    type,
+    amount,
+    transferAccountId,
+    status: transaction?.status,
+  });
+  const short =
+    amount > 0
+      ? snapshot.accounts.find((a) => {
+          const delta = changes.get(a.id) ?? 0;
+          return a.type !== "credit_card" && delta < 0 && a.balance + delta < 0;
+        })
+      : undefined;
   const categoryId = useWatch({ control, name: "categoryId" });
   const merchant = useWatch({ control, name: "merchant" });
   useEffect(() => {
@@ -223,6 +243,7 @@ export function TransactionEditor({
   }
 
   async function save(values: QuickFields) {
+    if (short) return;
     setError("");
     const data = {
       type,
@@ -458,8 +479,27 @@ export function TransactionEditor({
               placeholder="0.00"
               required
               {...register("amount", { required: true, min: 1 / factor })}
+              aria-invalid={!!short}
             />
           </Field>
+          {wallet && wallet.type !== "credit_card" && (
+            <p className="bd-form-note" aria-live="polite">
+              {wallet.name} balance {money(wallet.balance)}
+              {amount > 0 && !short && transaction?.status !== "pending" && (
+                <>
+                  {" "}
+                  · After saving{" "}
+                  {money(wallet.balance + (changes.get(wallet.id) ?? 0))}
+                </>
+              )}
+            </p>
+          )}
+          {short && (
+            <p className="bd-error" role="alert">
+              Insufficient funds in {short.name}. This change would leave you{" "}
+              {money(-short.balance - (changes.get(short.id) ?? 0))} short.
+            </p>
+          )}
           <div className="bd-form-grid">
             <Field label={type === "transfer" ? "From account" : "Account"}>
               <select required {...register("accountId", { required: true })}>
@@ -564,7 +604,9 @@ export function TransactionEditor({
           <button
             type="submit"
             className="bd-button bd-primary bd-submit"
-            disabled={formState.isSubmitting || busy || !accounts.length}
+            disabled={
+              formState.isSubmitting || busy || !accounts.length || !!short
+            }
           >
             {formState.isSubmitting ? "Saving…" : "Save transaction"}
           </button>
