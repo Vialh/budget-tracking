@@ -148,6 +148,7 @@ export async function loadFinanceSnapshot(
     notifications,
     rules,
     categoryRules,
+    adjustments,
     accountActivity,
     accountIncoming,
     expenseGroups,
@@ -179,6 +180,18 @@ export async function loadFinanceSnapshot(
           name: true,
           type: true,
           openingBalance: true,
+          reconciliations: {
+            where: { userId },
+            orderBy: { createdAt: "desc" },
+            take: 3,
+            select: {
+              currency: true,
+              actual: true,
+              difference: true,
+              adjustment: true,
+              createdAt: true,
+            },
+          },
           archivedAt: true,
         },
       }),
@@ -242,6 +255,12 @@ export async function loadFinanceSnapshot(
         orderBy: { merchant: "asc" },
         select: { id: true, merchant: true, categoryId: true },
       }),
+      db.walletReconciliation.groupBy({
+        where,
+        by: ["accountId"],
+        orderBy: { accountId: "asc" },
+        _sum: { adjustment: true },
+      }),
       db.transaction.groupBy({
         where: confirmed,
         by: ["accountId", "type"],
@@ -272,6 +291,11 @@ export async function loadFinanceSnapshot(
   const balances = new Map(
     accounts.map((account) => [account.id, account.openingBalance]),
   );
+  for (const item of adjustments)
+    balances.set(
+      item.accountId,
+      (balances.get(item.accountId) ?? 0) + (item._sum?.adjustment ?? 0),
+    );
   const goalBalances = new Map(
     contributions.map((contribution) => [
       contribution.goalId,
@@ -299,6 +323,10 @@ export async function loadFinanceSnapshot(
     user: { ...user, onboardedAt: user.onboardedAt?.toISOString() ?? null },
     accounts: accounts.map((account) => ({
       ...account,
+      reconciliations: account.reconciliations.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+      })),
       archivedAt: account.archivedAt?.toISOString() ?? null,
       balance: balances.get(account.id) ?? 0,
     })),

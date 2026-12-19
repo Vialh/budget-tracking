@@ -2,6 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { balanceChanges } from "@/lib/finance/balance";
 import { checkFunds } from "@/lib/finance/funds";
 import { db } from "@/lib/db";
+import { reconcile } from "./reconcile";
 import { HttpError } from "@/lib/http";
 import type { FinanceAction } from "./contracts";
 import { importEntries, learnCategory, saveEntry } from "./entries";
@@ -380,6 +381,10 @@ async function saveSettings(
           select: { id: true },
         }),
         tx.transaction.findFirst({ where: { userId }, select: { id: true } }),
+        tx.walletReconciliation.findFirst({
+          where: { userId },
+          select: { id: true },
+        }),
         tx.budget.findFirst({ where: { userId }, select: { id: true } }),
         tx.savingsGoal.findFirst({ where: { userId }, select: { id: true } }),
         tx.recurringRule.findFirst({ where: { userId }, select: { id: true } }),
@@ -433,6 +438,8 @@ async function applyFinanceAction(
         }),
       );
       return {};
+    case "account.reconcile":
+      return reconcile(tx, userId, action);
     case "account.save": {
       const { name, type, openingBalance } = action;
       if (!action.id)

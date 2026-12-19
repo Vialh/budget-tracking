@@ -130,6 +130,18 @@ const actions = z.discriminatedUnion("action", [
       ...accountFields,
     })
     .strict(),
+  z
+    .object({
+      action: z.literal("account.reconcile"),
+      id,
+      accountId: id,
+      currency,
+      date: financeDate,
+      expected: z.number().int().safe(),
+      actual: openingBalance,
+      mode: z.enum(["adjust", "record"]),
+    })
+    .strict(),
   z.object({ action: z.literal("account.archive"), id }).strict(),
   z
     .object({
@@ -286,6 +298,13 @@ export type FinanceAccount = {
   name: string;
   type: AccountType;
   openingBalance: number;
+  reconciliations?: {
+    actual: number;
+    difference: number;
+    adjustment: number;
+    currency: string;
+    createdAt: string;
+  }[];
   balance: number;
   archivedAt: string | null;
 };

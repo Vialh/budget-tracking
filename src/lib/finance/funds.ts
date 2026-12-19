@@ -17,6 +17,30 @@ export async function checkFunds(
     select: { id: true, name: true, openingBalance: true },
   });
   if (!accounts.length) return;
+  const balances = await readBalances(tx, userId, accounts);
+  for (const account of accounts) {
+    if ((balances.get(account.id) ?? 0) < 0)
+      throw new HttpError(
+        422,
+        "Insufficient funds in " +
+          account.name +
+          ". This change would leave a negative balance.",
+      );
+  }
+}
+
+export async function readBalances(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  accounts: { id: string; openingBalance: number }[],
+) {
+  const ids = accounts.map((a) => a.id);
+  const totals = await tx.walletReconciliation.groupBy({
+    by: ["accountId"],
+    where: { userId, accountId: { in: ids } },
+    _sum: { adjustment: true },
+  });
+  const balances = new Map<string, number>();
   const confirmed = { userId, status: "confirmed" } as const;
   const outgoing = await tx.transaction.groupBy({
     where: { ...confirmed, accountId: { in: ids } },
@@ -35,12 +59,9 @@ export async function checkFunds(
         balance += (row.type === "income" ? 1 : -1) * (row._sum.amount ?? 0);
     for (const row of incoming)
       if (row.transferAccountId === account.id) balance += row._sum.amount ?? 0;
-    if (balance < 0)
-      throw new HttpError(
-        422,
-        "Insufficient funds in " +
-          account.name +
-          ". This change would leave a negative balance.",
-      );
+    const adjustment =
+      totals.find((row) => row.accountId === account.id)?._sum.adjustment ?? 0;
+    balances.set(account.id, balance + adjustment);
   }
+  return balances;
 }

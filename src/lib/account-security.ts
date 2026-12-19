@@ -543,6 +543,10 @@ export async function exportAccount(
   const userId = user.id;
   const collections = [
     ["accounts", exportPages(userId, (args) => db.account.findMany(args))],
+    [
+      "reconciliations",
+      exportPages(userId, (args) => db.walletReconciliation.findMany(args)),
+    ],
     ["categories", exportPages(userId, (args) => db.category.findMany(args))],
     [
       "transactions",

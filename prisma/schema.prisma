@@ -122,12 +122,28 @@ model Account {
   archivedAt         DateTime?
   createdAt          DateTime        @default(now())
   user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reconciliations    WalletReconciliation[]
   transactions       Transaction[]   @relation("EntryAccount")
   incoming           Transaction[]   @relation("EntryDestination")
   recurring          RecurringRule[] @relation("RuleAccount")
   recurringIncoming  RecurringRule[] @relation("RuleDestination")
 
   @@unique([userId, id])
+}
+
+model WalletReconciliation {
+  id          String   @id @db.Uuid
+  userId      String   @db.Uuid
+  accountId   String   @db.Uuid
+  actual      Int
+  difference  Int
+  adjustment  Int
+  currency    String   @db.VarChar(3)
+  createdAt   DateTime @default(now())
+  account     Account  @relation(fields: [userId,accountId], references: [userId,id], onDelete: Cascade)
+
+  @@index([userId, accountId, createdAt])
+  @@index([userId, id])
 }
 
 model Category {
