@@ -3,6 +3,9 @@ import { withSentryConfig } from "@sentry/nextjs";
 
 const config: NextConfig = {
   poweredByHeader: false,
+  outputFileTracingIncludes: {
+    "/api/phone/download": ["./android/distribution/Budgetly-Android.apk"],
+  },
   async headers() {
     return [
       {

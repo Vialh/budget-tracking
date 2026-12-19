@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { Phone } from "./phone";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { signOut } from "next-auth/react";
@@ -48,6 +49,7 @@ type Panel =
   | "notifications"
   | "appearance"
   | "currency"
+  | "phone"
   | "accounts"
   | "categories"
   | "data"
@@ -93,6 +95,7 @@ const panels: readonly Panel[] = [
   "notifications",
   "appearance",
   "currency",
+  "phone",
   "accounts",
   "categories",
   "data",
@@ -752,6 +755,7 @@ export function Profile({
     notifications: "Notifications",
     appearance: "Appearance",
     currency: "Currency & language",
+    phone: "Android tracking",
     accounts: "Accounts",
     categories: "Categories",
     data: "Data export & import",
@@ -831,6 +835,12 @@ export function Profile({
             title="Currency & language"
             description={snapshot.user.currency + " · " + snapshot.user.locale}
             action={() => open("currency")}
+          />
+          <Setting
+            icon={<Bell size={18} />}
+            title="Android tracking"
+            description="Pair your phone and choose wallets"
+            action={() => open("phone")}
           />
           <Setting
             icon={<Wallet size={18} />}
@@ -1043,6 +1053,7 @@ export function Profile({
               )}
             </>
           )}
+          {panel === "phone" && <Phone snapshot={snapshot} />}
           {panel === "accounts" && (
             <div className="bd-form">
               <div className="bd-list">
