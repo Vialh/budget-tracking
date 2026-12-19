@@ -126,24 +126,29 @@ class Upload : JobService() {
         while (active === params) {
             val s = state()
             if (s.optBoolean("expired") || !s.has("token")) return false
-            val k = s.items("send:").firstOrNull { s.optBoolean(s.getJSONObject(it).getString("wallet")) } ?: return false
+            val k = s.items("send:").firstOrNull { s.getJSONObject(it).has("entry") || s.optBoolean(s.getJSONObject(it).getString("wallet")) } ?: return false
             val item = s.getJSONObject(k)
             val token = s.getString("token")
             val (status,result) = post("Bearer $token",item)
-            if (status !in listOf(200,401,400,403,422)) return true
+            if (status !in listOf(200,401,400,403,409,422)) return true
             state { latest ->
                 if (latest.optString("token") != token) return@state
                 when (status) {
                     200 -> {
-                        val message = if (result.getInt("inserted")==1) "Recorded" else "Already recorded"
+                        val message = if(result.optBoolean("pending")) "Pending review on website" else if (result.getInt("inserted")==1) "Recorded" else "Already recorded"
                         latest.remove(k)
                         latest.put("status",message + " · " + summary(item))
+                    }
+                    409 -> {
+                        latest.remove(k)
+                        latest.put("duplicate:"+item.getString("id"),item)
+                        latest.put("status","Possible duplicate. Review below before saving.")
                     }
                     401 -> latest.put("expired",true).put("status","Connection expired. Disconnect and pair again.")
                     else -> {
                         latest.remove(k)
                         latest.put("review:" + item.getString("id"),item)
-                        latest.put("status","Entry rejected. Check the date and linked account.")
+                        latest.put("status",if(status==422)"Not recorded. Check available funds and date." else "Entry rejected. Check the linked account.")
                     }
                 }
             }

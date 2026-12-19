@@ -129,6 +129,26 @@ class MainActivity : Activity() {
         page.copy("BUDGETLY   /   ANDROID",13,purple,true)
         page.copy(if(paired) "Wallet activity" else "Link your phone",29,ink,true)
         if(notice.isNotBlank()) page.copy(notice,15,purple,true)
+        if(paired) {
+            card("Sync • "+s.items("send:").size+" queued") {
+                copy(s.optString("status","Waiting for a supported payment alert."))
+                action("Check connection") { scheduleSync(); connect(null) }
+            }
+        }
+        card(if(paired)"Add transaction" else "Try without saving") {
+            for(row in listOf(listOf("manual" to "Quick Add","screenshot" to "Screenshot"),
+                               listOf("receipt" to "Scan receipt","paste" to "Paste text"))) {
+                val line=LinearLayout(this@MainActivity)
+                for((mode,title) in row){
+                    line.action(title, mode=="manual") {
+                        startActivity(Intent(this@MainActivity,EntryActivity::class.java).putExtra("mode",mode))
+                    }
+                    line.getChildAt(line.childCount-1).layoutParams=LinearLayout.LayoutParams(0,dp(54),1f).apply{setMargins(dp(3),0,dp(3),0)}
+                }
+                add(line)
+            }
+            copy(if(paired)"Choose any paired wallet, even when automatic tracking is off." else "Preview only. Pair your account to save transactions.")
+        }
         if(!paired) {
             card("Use your Budgetly account") {
                 copy("In Profile → Android tracking, choose your peso accounts and generate a one-time pairing code.")
@@ -146,6 +166,26 @@ class MainActivity : Activity() {
                 }
             }
         } else {
+            for(k in s.items("duplicate:")){
+                val item=s.getJSONObject(k)
+                val details=item.getJSONObject("entry")
+                card("Possible duplicate"){
+                    copy(summary(item),17,ink,true)
+                    copy(details.getString("date")+" · "+details.getString("merchant"))
+                    copy("This wallet already has the same amount on that date. Save only if it was a separate payment.")
+                    action("Skip this copy",true){ state { it.remove(k) } }
+                    action("Save as separate transaction"){
+                        state { current ->
+                            if(current.has(k)){
+                                details.put("allowDuplicate",true)
+                                current.remove(k)
+                                current.put("send:"+item.getString("id"), item)
+                            }
+                        }
+                        scheduleSync()
+                    }
+                }
+            }
             card(if(granted) "Notification access on" else "Allow notification access") {
                 copy("Android grants broad access. Budgetly reads alerts only from wallets you enable. It sends the amount, time, wallet, direction, category and a duplicate-check fingerprint to Budgetly. Notification text stays on this phone.")
                 for(wallet in providers.values) if(s.getJSONArray("wallets").let { list -> (0 until list.length()).any { list.getString(it)==wallet } }) toggle(wallet,wallet,s)
@@ -158,17 +198,14 @@ class MainActivity : Activity() {
                 toggle("Income","income",s)
                 copy("Switch off to review first. Possible transfers and multiple amounts need review. Paused wallets keep queued entries until re-enabled.")
             }
-            card("Sync • "+s.items("send:").size+" queued") {
-                copy(s.optString("status","Waiting for a supported payment alert."))
-                action("Check connection") { scheduleSync(); connect(null) }
-                action("View or edit transactions") { site("/transactions") }
-            }
+            page.action("View activity on website") { site("/transactions") }
             for (k in s.items("review:")) {
                 val item=s.getJSONObject(k)
                 card("Review • "+item.getString("label")) {
                     copy(summary(item),17,ink,true)
                     copy(DateFormat.getDateTimeInstance().format(Date(item.getLong("at"))))
-                    copy("Moving money between your accounts? Skip this alert and record one transfer in Budgetly.")
+                    if(item.has("entry"))copy(item.getJSONObject("entry").getString("date")+" · "+item.getJSONObject("entry").getString("merchant")+" • Check your funds and wallet before retrying.")
+                    else copy("Moving money between your accounts? Skip this alert and record one transfer in Budgetly.")
                     action("Record as "+item.getString("type"),true) {
                         state { if(it.has(k)) { it.remove(k); it.put("send:"+item.getString("id"),item) } }
                         scheduleSync()

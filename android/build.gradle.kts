@@ -6,8 +6,12 @@ android {
         applicationId = "app.budgetly.companion"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
 }
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation("androidx.core:core:1.15.0")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
+    testImplementation("junit:junit:4.13.2")
+}
