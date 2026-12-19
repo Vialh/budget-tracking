@@ -46,7 +46,7 @@ export function Phone({ snapshot }: { snapshot: Snapshot }) {
   return (
     <div className="bd-form">
       <a href="/api/phone/download" download className="bd-button bd-secondary">
-        Download Android test app (2.1 MB)
+        Download Budgetly for Android · v0.2
       </a>
       <p>
         Choose where to record each wallet’s peso transactions. A new code

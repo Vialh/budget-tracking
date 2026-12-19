@@ -2,6 +2,14 @@
 
 This companion requires Android 9 or later. The test APK targets the Budgetly production site. It is signed with the developer PC’s Android Studio test key. Use only your own build or the signed-in Budgetly download. Keep Play Protect enabled.
 
+## Android 0.2
+
+Open **Add transaction** on the paired phone. Quick Add, Screenshot, Scan receipt and Paste text work with paired peso wallets even if notification tracking is paused. Unpaired phones can preview the form without saving. Install as an update using the same signing key to retain the existing pairing.
+
+The camera uses a temporary private photo. The system picker grants access to the image you choose. Google Play services may need to download its on-device Latin text recognition model before the first scan. If recognition fails, retry online or enter the details yourself. Payment text and images are not uploaded. Check the suggested merchant, amount, date, category and wallet, then save. Missing dates default to today in Manila. If the category does not exist in Budgetly, the entry is uncategorized.
+
+Only reviewed details are added to the encrypted sync queue. Check the sync status before assuming a transaction was recorded. A matching amount, direction, date and wallet prompts a duplicate review. Skip an accidental copy or explicitly save a separate payment. Earlier alerts and matching automatic payments may be held in Pending on the website. Transfers and account management remain on the website.
+
 ## First run
 
 1. Sign in at https://budget-tracking-blond.vercel.app/profile on the phone. Under Accounts, create each peso wallet once with its current balance. Tracking handles new alerts only. The profile must already use PHP. Switching currency does not convert older amounts.
