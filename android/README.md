@@ -1,0 +1,24 @@
+# Budgetly for Android · personal test build
+
+This companion requires Android 9 or later. The test APK targets the Budgetly production site. It is signed with the developer PC’s Android Studio test key. Use only your own build or the signed-in Budgetly download. Keep Play Protect enabled.
+
+## First run
+
+1. Sign in at https://budget-tracking-blond.vercel.app/profile on the phone. Under Accounts, create each peso wallet once with its current balance. Tracking handles new alerts only. The profile must already use PHP. Switching currency does not convert older amounts.
+2. Open Android tracking, download the APK and install it. If Android restricts notification access, check your device policy. Do not disable device protections.
+3. In Android tracking, map each provider to its matching account and generate a code. Only one phone is active. A new code revokes the old pairing immediately.
+4. Enter the 16 characters in the app within five minutes. Enable only the desired wallets and grant Android notification access if you agree. The system permission is broad. Budgetly filters by package before inspecting alert text.
+5. Use Check connection and Preview without saving. Neither adds a transaction. For a cautious first test, switch off automatic expenses. Look for a review card after your next normal payment. Approve it once and refresh Transactions on the website.
+6. Turn automatic expenses back on when satisfied. Income starts in review mode. Skip transfers between your own accounts and record one transfer on the website. Edit or delete incorrect entries there.
+
+## Limits and privacy
+
+The app matches selected English peso alerts from GCash, GoTyme, MariBank and Maya. These are heuristics tested on synthetic examples. A provider may hide or change its wording. No SMS, bank sign-in, historic import or direct account balance access is used. Never rely on notification tracking as your bank statement.
+
+A matched record contains wallet, direction, centavos, notification time, a category hint and a hash for duplicate detection. The encrypted phone queue holds up to 200 entries. Repeated references are deduplicated. Identical messages without references use a two-minute bucket and can be missed or duplicated. The server accepts up to 31 days of offline history, dated in Manila time. Relaunch after restarting if synchronization is delayed.
+
+Disconnect in Profile to invalidate server access. Forget this phone clears local entries including unsynced ones. Revoke Android notification access separately. Pair again after 90 days or a session-version change.
+
+## Development
+
+Use JDK 17 or newer with Gradle 9.3.1, Android SDK 36.1 and AGP 9.1.0. From the repository root run `gradle -p android testDebugUnitTest assembleDebug assembleRelease`. The release output must be signed before installation. Keep private signing keys outside the repository. The authenticated web download serves the versioned binary in android/distribution. Replace it after building, signing and verifying an update. Increase versionCode for updates. The Gradle build does not publish a new binary automatically.
