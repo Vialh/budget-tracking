@@ -1,6 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 export function proxy(request: NextRequest) {
+  // Only the isolated OCR worker needs WebAssembly. Keep page scripts nonce-bound.
+  if (request.nextUrl.pathname.startsWith("/scan-v1/")) {
+    const worker = NextResponse.next();
+    worker.headers.set("Cache-Control", "public, max-age=86400");
+    worker.headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+    );
+    return worker;
+  }
   const nonce = crypto.randomUUID().replaceAll("-", "");
   const script =
     process.env.NODE_ENV === "development"
@@ -13,6 +23,7 @@ export function proxy(request: NextRequest) {
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",
+    "worker-src 'self'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",

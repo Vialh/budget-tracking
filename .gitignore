@@ -8,3 +8,4 @@ next-env.d.ts
 .vercel/
 *.log
 src/generated/
+public/scan-v1/
