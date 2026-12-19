@@ -101,6 +101,11 @@ export async function POST(request: Request) {
       new Date(at + 8 * 3600000).toISOString().slice(0, 10),
     );
     const result = await serializable(async (tx) => {
+      // An offline alert from before a balance check may already be included.
+      const review = await tx.walletReconciliation.findFirst({
+        where: { userId, accountId, createdAt: { gte: new Date(at) } },
+        select: { id: true },
+      });
       const inserted = await tx.transaction.createMany({
         data: [
           {
@@ -111,14 +116,16 @@ export async function POST(request: Request) {
             type,
             categoryId: category?.id,
             merchant: wallet + " · " + label,
-            note: "Budgetly Android • " + wallet,
+            note: review
+              ? "Earlier Android alert. Check if your reconciliation already includes this payment."
+              : "Budgetly Android • " + wallet,
             importKey: "android:" + wallet + ":" + id,
-            status: "confirmed",
+            status: review ? "pending" : "confirmed",
           },
         ],
         skipDuplicates: true,
       });
-      if (inserted.count)
+      if (inserted.count && !review)
         await checkFunds(
           tx,
           userId,
