@@ -459,6 +459,7 @@ export default function Dashboard({ view }: { view: View }) {
               {view === "home" && (
                 <>
                   <Home
+                    mutate={mutate}
                     snapshot={snapshot}
                     money={money}
                     month={month}

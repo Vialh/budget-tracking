@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { ReconcileBalance } from "./reconcile";
 import { Phone } from "./phone";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -1060,13 +1061,19 @@ export function Profile({
                 {snapshot.accounts
                   .filter((item) => !item.archivedAt)
                   .map((item) => (
-                    <Setting
-                      key={item.id}
-                      icon={<Wallet size={18} />}
-                      title={item.name}
-                      description={money(item.balance)}
-                      action={() => setAccount({ current: item })}
-                    />
+                    <div className="bd-reconcile-row" key={item.id}>
+                      <Setting
+                        icon={<Wallet size={18} />}
+                        title={item.name}
+                        description={money(item.balance)}
+                        action={() => setAccount({ current: item })}
+                      />
+                      <ReconcileBalance
+                        account={item}
+                        user={snapshot.user}
+                        mutate={mutate}
+                      />
+                    </div>
                   ))}
               </div>
               <button

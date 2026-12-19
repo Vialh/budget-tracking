@@ -48,6 +48,8 @@ import {
   type Snapshot,
   type Transaction,
 } from "./ui";
+import { ReconcileBalance } from "./reconcile";
+import type { Mutate } from "./ui";
 import { TransactionRows } from "./transactions";
 
 function categorySpend(snapshot: Snapshot, month: string) {
@@ -568,6 +570,7 @@ export function GoalList({ goals, money }: { goals: Goal[]; money: Money }) {
 }
 
 export function Home({
+  mutate,
   snapshot,
   month,
   setMonth,
@@ -584,6 +587,7 @@ export function Home({
   onAdd: () => void;
   onEdit: (transaction: Transaction) => void;
   onBudget: () => void;
+  mutate: Mutate;
   securityPrompt?: ReactNode;
 }) {
   const now = new Date();
@@ -749,6 +753,11 @@ export function Home({
                   <div>
                     <strong>{account.name}</strong>
                     <small>{money(account.balance)}</small>
+                    <ReconcileBalance
+                      account={account}
+                      user={snapshot.user}
+                      mutate={mutate}
+                    />
                   </div>
                 </div>
               );
