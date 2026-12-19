@@ -2,7 +2,7 @@ import { Redis } from "@upstash/redis";
 import { createHash } from "node:crypto";
 import { env } from "./env";
 import { z } from "zod";
-import { positiveAmount } from "./finance/contracts";
+import { financeDate, positiveAmount } from "./finance/contracts";
 
 export function mobileStore() {
   const config = env();
@@ -34,6 +34,33 @@ export const event = z
     amount: positiveAmount,
     type: z.enum(["income", "expense"]),
     at: z.number().int().positive().safe(),
+    entry: z
+      .object({
+        source: z.enum(["manual", "receipt", "paste", "screenshot"]),
+        date: financeDate,
+        category: z.enum([
+          "Other",
+          "Food & Drink",
+          "Transportation",
+          "Shopping",
+          "Education",
+          "Subscription",
+          "Other income",
+          "Salary",
+          "Allowance",
+          "Investment",
+        ]),
+        merchant: z
+          .string()
+          .trim()
+          .max(100)
+          .refine(
+            (value) => !/[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(value),
+          ),
+        allowDuplicate: z.boolean(),
+      })
+      .strict()
+      .optional(),
     label: z.enum([
       "Food",
       "Transport",

@@ -1,8 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Ratelimit } from "@upstash/ratelimit";
-import { balanceChanges } from "@/lib/finance/balance";
-import { checkFunds } from "@/lib/finance/funds";
-import { serializable } from "@/lib/finance/mutations";
+import { recordMobileEvent } from "@/lib/finance/mobile-entry";
 import { db } from "@/lib/db";
 import { clientIp, HttpError, readJson } from "@/lib/http";
 import { current, digest, event, mobileStore, type Device } from "@/lib/mobile";
@@ -70,70 +68,7 @@ export async function POST(request: Request) {
       return reply(200, { ok: true });
     const parsed = event.safeParse(body);
     if (!parsed.success) return reply(400);
-    const { id, amount, at, wallet, type, label } = parsed.data;
-    if (at > Date.now() + 300000 || at < Date.now() - 31 * 86400000)
-      return reply(422);
-    const accountId = device.links.find(
-      (item) => item.wallet === wallet,
-    )?.accountId;
-    if (
-      !accountId ||
-      !(await db.account.findFirst({
-        where: { userId, id: accountId, archivedAt: null },
-        select: { id: true },
-      }))
-    )
-      return reply(403);
-    const name =
-      label === "Food"
-        ? "Food & Drink"
-        : label === "Transport"
-          ? "Transportation"
-          : label;
-    const category =
-      type === "expense" && ["Food", "Shopping", "Transport"].includes(label)
-        ? await db.category.findFirst({
-            where: { userId, type, name },
-            select: { id: true },
-          })
-        : null;
-    const date = new Date(
-      new Date(at + 8 * 3600000).toISOString().slice(0, 10),
-    );
-    const result = await serializable(async (tx) => {
-      // An offline alert from before a balance check may already be included.
-      const review = await tx.walletReconciliation.findFirst({
-        where: { userId, accountId, createdAt: { gte: new Date(at) } },
-        select: { id: true },
-      });
-      const inserted = await tx.transaction.createMany({
-        data: [
-          {
-            userId,
-            accountId,
-            date,
-            amount,
-            type,
-            categoryId: category?.id,
-            merchant: wallet + " · " + label,
-            note: review
-              ? "Earlier Android alert. Check if your reconciliation already includes this payment."
-              : "Budgetly Android • " + wallet,
-            importKey: "android:" + wallet + ":" + id,
-            status: review ? "pending" : "confirmed",
-          },
-        ],
-        skipDuplicates: true,
-      });
-      if (inserted.count && !review)
-        await checkFunds(
-          tx,
-          userId,
-          balanceChanges(null, { accountId, type, amount }),
-        );
-      return inserted;
-    });
-    return reply(200, { inserted: result.count });
+    return reply(200, await recordMobileEvent(device, parsed.data));
   } catch (error) {
     return reply(error instanceof HttpError ? error.status : 503);
   }
