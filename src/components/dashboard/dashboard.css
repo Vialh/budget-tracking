@@ -1172,7 +1172,12 @@
   flex-wrap: wrap;
   gap: 5px;
 }
+.bd-mode-tabs button {
+  justify-content: center;
+}
 .bd-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 12px;
 }
 .bd-mode-tabs button,

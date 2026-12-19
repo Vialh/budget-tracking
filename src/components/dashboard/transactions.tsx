@@ -7,6 +7,7 @@ import {
   ArrowRightLeft,
   CalendarClock,
   Camera,
+  ImageIcon,
   Check,
   Clipboard,
   ListFilter,
@@ -36,6 +37,7 @@ import {
   type Snapshot,
   type Transaction,
 } from "./ui";
+import { parsePaymentText } from "@/lib/scan-text";
 import { ImportSheet } from "./import";
 import { balanceChanges } from "@/lib/finance/balance";
 import { currencyFormatter } from "./ui";
@@ -45,14 +47,7 @@ const types = [
   ["income", "Income"],
   ["transfer", "Transfer"],
 ] as const;
-type QuickMode = "manual" | "paste" | "receipt";
-type ParsedTransaction = {
-  amount: number;
-  merchant: string;
-  date: string;
-  type: "income" | "expense";
-  suggestedCategory?: string;
-};
+type QuickMode = "manual" | "paste" | "screenshot" | "receipt";
 type QuickFields = {
   merchant: string;
   amount: string;
@@ -142,6 +137,7 @@ export function TransactionEditor({
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [parsed, setParsed] = useState(false);
+  const [progress, setProgress] = useState("");
   const accounts = snapshot.accounts.filter(
     (account) => !account.archivedAt || account.id === transaction?.accountId,
   );
@@ -199,6 +195,16 @@ export function TransactionEditor({
           return a.type !== "credit_card" && delta < 0 && a.balance + delta < 0;
         })
       : undefined;
+  const entryDate = useWatch({ control, name: "date" });
+  const possibleDuplicate =
+    parsed &&
+    snapshot.transactions.some(
+      (entry) =>
+        entry.accountId === accountId &&
+        entry.amount === amount &&
+        entry.type === type &&
+        entry.date.slice(0, 10) === entryDate,
+    );
   const categoryId = useWatch({ control, name: "categoryId" });
   const merchant = useWatch({ control, name: "merchant" });
   useEffect(() => {
@@ -279,15 +285,25 @@ export function TransactionEditor({
     }
   }
 
+  function chooseFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    if (!input.files?.length) return;
+    const other = input.form?.elements.namedItem(
+      input.name === "photo" ? "receipt" : "photo",
+    );
+    if (other instanceof HTMLInputElement) other.value = "";
+    setError("");
+  }
+
   async function parse(data: FormData) {
+    if (busy) return;
     setBusy(true);
     setError("");
+    setProgress("");
     try {
-      let body: BodyInit;
-      let headers: HeadersInit | undefined;
+      let result;
       if (mode === "paste") {
-        headers = { "Content-Type": "application/json" };
-        body = JSON.stringify({ text: String(data.get("text") ?? "") });
+        result = parsePaymentText(String(data.get("text") ?? ""), currency);
       } else {
         const uploaded = data.get("receipt");
         const file =
@@ -295,43 +311,43 @@ export function TransactionEditor({
             ? uploaded
             : data.get("photo");
         if (!(file instanceof File) || !file.size)
-          throw new Error("Choose a receipt first.");
+          throw new Error("Choose an image first.");
+        setProgress("Preparing image…");
         const compressed = await compressReceipt(file);
-        const upload = new FormData();
-        upload.set("file", compressed, "receipt.jpg");
-        body = upload;
+        const { scanImage } = await import("@/lib/scan-image");
+        result = await scanImage(
+          compressed,
+          currency,
+          mode === "receipt",
+          setProgress,
+        ).catch(() => null);
       }
-      const response = await fetch("/api/parse", {
-        method: "POST",
-        headers,
-        body,
-      });
-      if (!response.ok)
+      if (!result)
         throw new Error(
-          "We couldn’t read those details. You can enter them manually.",
+          "No clear payment total found. Try a closer crop showing the total, or enter the details manually.",
         );
-      const result = (await response.json()) as ParsedTransaction;
-      if (!Number.isInteger(result.amount) || result.amount <= 0)
-        throw new Error("Review the details and enter the amount manually.");
-      const parsedType = result.type === "income" ? "income" : "expense";
+      const parsedType = result.type;
       const suggested = snapshot.categories.find(
         (category) =>
           category.type === parsedType &&
           category.name.toLowerCase() ===
             result.suggestedCategory?.toLowerCase(),
       );
+      const matching = accounts.filter(
+        (a) => a.name.toLowerCase() === result.wallet?.toLowerCase(),
+      );
       setType(parsedType);
       reset({
         amount: majorUnits(result.amount, currency),
-        merchant: result.merchant ?? "",
-        date: result.date?.slice(0, 10) || localDay(),
-        accountId,
+        merchant: result.merchant,
+        date: result.date || localDay(),
+        accountId: matching.length === 1 ? matching[0].id : accountId,
         categoryId: suggested?.id ?? "",
         note: "",
         transferAccountId: "",
         remember: false,
       });
-      setSource(mode === "receipt" ? "receipt" : "paste");
+      setSource(mode === "paste" ? "paste" : "receipt");
       setParsed(true);
       setMode("manual");
     } catch (reason) {
@@ -342,6 +358,7 @@ export function TransactionEditor({
       );
     } finally {
       setBusy(false);
+      setProgress("");
     }
   }
 
@@ -375,14 +392,16 @@ export function TransactionEditor({
         <div className="bd-mode-tabs" aria-label="Entry method">
           {(
             [
-              ["manual", Plus, "Manual"],
-              ["paste", Clipboard, "Paste text"],
+              ["manual", Plus, "Quick Add"],
+              ["screenshot", ImageIcon, "Screenshot"],
               ["receipt", Camera, "Scan receipt"],
+              ["paste", Clipboard, "Paste text"],
             ] as const
           ).map(([key, Icon, label]) => (
             <button
               type="button"
               key={key}
+              disabled={busy}
               aria-pressed={mode === key}
               onClick={() => {
                 setMode(key);
@@ -397,10 +416,18 @@ export function TransactionEditor({
       )}
       {mode !== "manual" ? (
         <Toolbar
+          key={mode}
           onSubmit={parse}
           busy={busy}
+          busyLabel={progress || "Reading…"}
           error={error}
-          submit={mode === "paste" ? "Read transaction" : "Read receipt"}
+          submit={
+            mode === "paste"
+              ? "Read transaction"
+              : mode === "screenshot"
+                ? "Read screenshot"
+                : "Read receipt"
+          }
         >
           {mode === "paste" ? (
             <Field label="Bank message or notification">
@@ -409,38 +436,58 @@ export function TransactionEditor({
                 required
                 maxLength={2000}
                 rows={5}
-                placeholder="Paste the message here"
+                disabled={busy}
+                placeholder="You paid PHP 250.00 to Jollibee"
               />
             </Field>
           ) : (
-            <div className="bd-form-grid">
-              <Field label="Upload receipt">
-                <input
-                  type="file"
-                  name="receipt"
-                  accept="image/jpeg,image/png,image/webp"
-                />
-              </Field>
-              <Field label="Take a photo">
-                <input
-                  type="file"
-                  name="photo"
-                  accept="image/jpeg,image/png,image/webp"
-                  capture="environment"
-                />
-              </Field>
-            </div>
+            <>
+              <p className="bd-form-note">
+                {mode === "screenshot"
+                  ? "Choose a payment confirmation showing the amount and recipient. Crop out private details first."
+                  : "Photograph the full receipt in bright light. Keep the store name and total visible."}
+              </p>
+              <div className="bd-form-grid">
+                {mode === "receipt" && (
+                  <Field label="Take a photo">
+                    <input
+                      type="file"
+                      name="photo"
+                      disabled={busy}
+                      accept="image/*"
+                      capture="environment"
+                      onChange={chooseFile}
+                    />
+                  </Field>
+                )}
+                <Field
+                  label={
+                    mode === "screenshot"
+                      ? "Upload payment screenshot"
+                      : "Choose receipt image"
+                  }
+                >
+                  <input
+                    type="file"
+                    name="receipt"
+                    disabled={busy}
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={chooseFile}
+                  />
+                </Field>
+              </div>
+            </>
           )}
           <p className="bd-form-note">
-            {mode === "paste"
-              ? "Budgetly sends this text to Anthropic"
-              : "Budgetly sends this image to Anthropic"}{" "}
-            to extract the transaction details. You can review them before
-            saving or use manual entry.
+            Read on this device. Only the transaction details you save go to
+            Budgetly.
+            {mode !== "paste" &&
+              " The first scan downloads about 9 MB of scanner files."}
           </p>
           <button
             type="button"
             className="bd-text-action"
+            disabled={busy}
             onClick={() => {
               setMode("manual");
               setError("");
@@ -454,7 +501,11 @@ export function TransactionEditor({
           {parsed && (
             <div className="bd-alert">
               <Check size={18} />
-              <span>Review the extracted details before saving.</span>
+              <span>
+                {possibleDuplicate
+                  ? "Possible duplicate. A transaction with this wallet, date and amount already exists. Check it before saving."
+                  : "Check the amount, date, wallet and transaction type before saving. Missing dates default to today."}
+              </span>
             </div>
           )}
           <div className="bd-tabs bd-tabs-full" aria-label="Transaction type">

@@ -329,12 +329,14 @@ export function Toolbar({
   onSubmit,
   children,
   submit = "Save",
+  busyLabel = "Saving…",
   busy,
   error,
 }: {
   onSubmit: (data: FormData) => void | Promise<void>;
   children: ReactNode;
   submit?: string;
+  busyLabel?: string;
   busy?: boolean;
   error?: string;
 }) {
@@ -355,7 +357,7 @@ export function Toolbar({
         type="submit"
         disabled={busy}
       >
-        {busy ? "Saving…" : submit}
+        {busy ? busyLabel : submit}
       </button>
     </form>
   );

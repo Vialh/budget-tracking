@@ -22,7 +22,7 @@ Budgetly is a personal budgeting app for tracking income, expenses, account tran
 | CRON_SECRET                                      | Separate random bearer secret. Use at least 32 random bytes.                                                                                             |
 | UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN | Upstash Redis REST credentials for per-user and IP rate limits. With Vercel Marketplace, use the managed `KV_REST_API_URL` and `KV_REST_API_TOKEN` pair. |
 | RESEND_API_KEY, EMAIL_FROM                       | Sending-only Resend API key and a verified sender email address.                                                                                         |
-| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional transaction extraction. Without the key, users can enter entries manually.                                                                      |
+| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional server extraction API. Quick Add runs locally without a key.                                                                      |
 | SENTRY_DSN                                       | Optional server error monitoring. Personal data and raw exception messages are stripped before sending.                                                  |
 
 Run `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))"` separately for each secret. Move values directly into your password manager and deployment environment.
@@ -69,6 +69,7 @@ Use Neon point-in-time restore with a retention window appropriate for your acco
 - Check browser security headers in production at [SecurityHeaders](https://securityheaders.com/). Enable Vercel Firewall and appropriate challenge rules, security alerts, uptime checks, and alert notifications. Enable GitHub secret scanning where your plan supports it.
 - Confirm backups restore correctly and delete any development demo data before launch.
 - Receipt images are validated, decoded, resized and stripped of metadata in memory. They are never executed or stored. Persistent file upload features would require private storage and a malware scanning step. CSV files are parsed in the browser and the server accepts only bounded, validated transaction batches.
-- Sending a receipt or notification for AI extraction transmits that input to Anthropic when configured. Confirm your data handling and retention settings before enabling this feature.
+- Quick Add processes pasted messages, payment screenshots and receipt photos in the browser. The first scan loads Tesseract.js, its WebAssembly engine and English language data from the Budgetly origin. The postinstall script prepares the public scanner assets. Only reviewed transaction fields are submitted when the user saves. A missing date defaults to today. Verify amounts, dates and wallet selection against the original.
+- The separate optional /api/parse endpoint sends its inputs to Anthropic when configured. The Quick Add form does not call it.
 
 See [SECURITY.md](SECURITY.md) for the threat-control map and reporting instructions.

@@ -1180,8 +1180,9 @@ export function Profile({
           {panel === "help" && (
             <div className="bd-form-note bd-help-copy">
               <p>
-                Use Quick add to record an expense, paste a bank message, or
-                scan a receipt. You can edit or approve transactions from
+                Tap + to enter an amount, upload a payment screenshot,
+                photograph a receipt, or paste a bank message. Check the wallet
+                and total before saving. You can edit or approve transactions in
                 Activity.
               </p>
               <p>
