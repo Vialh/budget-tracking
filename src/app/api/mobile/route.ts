@@ -1,5 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { Ratelimit } from "@upstash/ratelimit";
+import { balanceChanges } from "@/lib/finance/balance";
+import { checkFunds } from "@/lib/finance/funds";
+import { serializable } from "@/lib/finance/mutations";
 import { db } from "@/lib/db";
 import { clientIp, HttpError, readJson } from "@/lib/http";
 import { current, digest, event, mobileStore, type Device } from "@/lib/mobile";
@@ -97,22 +100,31 @@ export async function POST(request: Request) {
     const date = new Date(
       new Date(at + 8 * 3600000).toISOString().slice(0, 10),
     );
-    const result = await db.transaction.createMany({
-      data: [
-        {
+    const result = await serializable(async (tx) => {
+      const inserted = await tx.transaction.createMany({
+        data: [
+          {
+            userId,
+            accountId,
+            date,
+            amount,
+            type,
+            categoryId: category?.id,
+            merchant: wallet + " · " + label,
+            note: "Budgetly Android • " + wallet,
+            importKey: "android:" + wallet + ":" + id,
+            status: "confirmed",
+          },
+        ],
+        skipDuplicates: true,
+      });
+      if (inserted.count)
+        await checkFunds(
+          tx,
           userId,
-          accountId,
-          date,
-          amount,
-          type,
-          categoryId: category?.id,
-          merchant: wallet + " · " + label,
-          note: "Budgetly Android • " + wallet,
-          importKey: "android:" + wallet + ":" + id,
-          status: "confirmed",
-        },
-      ],
-      skipDuplicates: true,
+          balanceChanges(null, { accountId, type, amount }),
+        );
+      return inserted;
     });
     return reply(200, { inserted: result.count });
   } catch (error) {

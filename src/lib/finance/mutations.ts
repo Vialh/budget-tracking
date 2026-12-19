@@ -1,4 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
+import { balanceChanges } from "@/lib/finance/balance";
+import { checkFunds } from "@/lib/finance/funds";
 import { db } from "@/lib/db";
 import { HttpError } from "@/lib/http";
 import type { FinanceAction } from "./contracts";
@@ -544,5 +546,39 @@ async function applyFinanceAction(
 }
 
 export function mutateFinance(userId: string, action: FinanceAction) {
-  return serializable((tx) => applyFinanceAction(tx, userId, action));
+  return serializable(async (tx) => {
+    if (action.action === "transaction.create") {
+      const result = await applyFinanceAction(tx, userId, action);
+      await checkFunds(tx, userId, balanceChanges(null, action));
+      return result;
+    }
+    if (
+      action.action === "transaction.update" ||
+      action.action === "transaction.delete" ||
+      action.action === "transaction.approve"
+    ) {
+      const before = await tx.transaction.findFirst({
+        where: owned(userId, action.id),
+        select: {
+          amount: true,
+          type: true,
+          accountId: true,
+          transferAccountId: true,
+          status: true,
+        },
+      });
+      if (!before)
+        throw new FinanceAccessError("Finance resource is unavailable.");
+      const result = await applyFinanceAction(tx, userId, action);
+      const after =
+        action.action === "transaction.delete"
+          ? null
+          : action.action === "transaction.approve"
+            ? { ...before, status: "confirmed" as const }
+            : { ...action, status: before.status };
+      await checkFunds(tx, userId, balanceChanges(before, after));
+      return result;
+    }
+    return applyFinanceAction(tx, userId, action);
+  });
 }
