@@ -88,13 +88,23 @@ class WalletListener : NotificationListenerService() {
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE) ?: ""
         val body = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT) ?: ""
         val at = sbn.postTime
-        val payment = parsePayment(wallet, "$title $body", at) ?: return
+        val reading = readAlert(wallet, "$title $body", at)
+        val payment = reading.payment
+        if (payment == null) {
+            state { s ->
+                if (s.optString("token") == prefs.optString("token"))
+                    s.put("last", JSONObject().put("wallet", wallet).put("at", at).put("result", "Skipped: " + reading.skipped))
+            }
+            return
+        }
         val id = payment.id
         var send = false
         state { s ->
             if (s.optString("token") != prefs.optString("token") || !s.optBoolean(wallet)) return@state
             s.items("seen:").filter { s.optLong(it) < at - 31L*86400000 }.forEach { s.remove(it) }
             if (s.has("seen:$id") || s.has("send:$id") || s.has("review:$id")) return@state
+            s.put("last", JSONObject().put("wallet", wallet).put("at", at).put("result",
+                if (!payment.review && s.optBoolean(payment.type)) "Payment found" else "Needs your review below"))
             if (s.items("send:").size + s.items("review:").size >= 200) {
                 s.put("status","Queue full. Check your wallet for missed payments.")
                 return@state

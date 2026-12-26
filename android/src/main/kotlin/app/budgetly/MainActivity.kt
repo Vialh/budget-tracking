@@ -132,6 +132,13 @@ class MainActivity : Activity() {
         if(paired) {
             card("Sync • "+s.items("send:").size+" queued") {
                 copy(s.optString("status","Waiting for a supported payment alert."))
+                val last=s.optJSONObject("last")
+                copy(if(last==null) "No wallet alerts seen yet." else "Last alert: "+last.getString("wallet")+" · "+
+                    DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(Date(last.getLong("at")))+" · "+last.getString("result"))
+                if(!granted) copy("Automatic tracking is off. Allow notification access below.",15,purple,true)
+                else if(providers.values.none { s.optBoolean(it) }) copy("Automatic tracking is off. Turn on a wallet below.",15,purple,true)
+                val waiting=s.items("review:").size
+                if(waiting>0) copy("$waiting waiting for your review below.",15,purple,true)
                 action("Check connection") { scheduleSync(); connect(null) }
             }
         }
@@ -189,6 +196,10 @@ class MainActivity : Activity() {
             card(if(granted) "Notification access on" else "Allow notification access") {
                 copy("Android grants broad access. Budgetly reads alerts only from wallets you enable. It sends the amount, time, wallet, direction, category and a duplicate-check fingerprint to Budgetly. Notification text stays on this phone.")
                 for(wallet in providers.values) if(s.getJSONArray("wallets").let { list -> (0 until list.length()).any { list.getString(it)==wallet } }) toggle(wallet,wallet,s)
+                if(!granted) copy("If Android says this is a restricted setting, open App info, tap the menu at the top right and choose Allow restricted settings. Then come back and try again.")
+                if(!granted) action("Open App info") {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",packageName,null)))
+                }
                 action(if(granted) "Manage access" else "Open notification settings",!granted) {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }
@@ -196,7 +207,7 @@ class MainActivity : Activity() {
             card("Record automatically") {
                 toggle("Expenses","expense",s)
                 toggle("Income","income",s)
-                copy("Switch off to review first. Possible transfers and multiple amounts need review. Paused wallets keep queued entries until re-enabled.")
+                copy("Switch off to review first. Possible transfers and unclear alerts need review. Paused wallets keep queued entries until re-enabled.")
             }
             page.action("View activity on website") { site("/transactions") }
             for (k in s.items("review:")) {

@@ -21,7 +21,7 @@ Only reviewed details are added to the encrypted sync queue. Check the sync stat
 
 ## Limits and privacy
 
-The app matches selected English peso alerts from GCash, GoTyme, MariBank and Maya. These are heuristics tested on synthetic examples. A provider may hide or change its wording. No SMS, bank sign-in, historic import or direct account balance access is used. Never rely on notification tracking as your bank statement.
+The app matches selected English peso alerts from GCash, GoTyme, MariBank and Maya. These are heuristics tested on synthetic examples. A provider may hide or change its wording. Unclear payment alerts go to review instead of being dropped. The Sync card shows whether the last wallet alert was recorded, held or skipped, and why. It never shows or stores the alert text. No SMS, bank sign-in, historic import or direct account balance access is used. Never rely on notification tracking as your bank statement.
 
 A matched record contains wallet, direction, centavos, notification time, a category hint and a hash for duplicate detection. The encrypted phone queue holds up to 200 entries. Repeated references are deduplicated. Identical messages without references use a two-minute bucket and can be missed or duplicated. The server accepts up to 31 days of offline history, dated in Manila time. Relaunch after restarting if synchronization is delayed.
 
