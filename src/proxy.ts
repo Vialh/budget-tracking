@@ -29,7 +29,6 @@ export function proxy(request: NextRequest) {
     "form-action 'self'",
     "object-src 'none'",
     "manifest-src 'self'",
-    "worker-src 'self'",
     ...(process.env.VERCEL ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
   const headers = new Headers(request.headers);

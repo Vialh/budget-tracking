@@ -121,6 +121,7 @@ const ruleFields = {
   endDate: true,
   active: true,
   remindDays: true,
+  autoConfirm: true,
 } satisfies Prisma.RecurringRuleSelect;
 
 export const budgetFields = {
@@ -167,6 +168,7 @@ export async function loadFinanceSnapshot(
           onboarded: true,
           onboardedAt: true,
           notificationsEnabled: true,
+          autoBudget: true,
         },
       }),
       db.account.findMany({

@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import type { z } from "zod";
 import type { Device, event } from "@/lib/mobile";
 import { HttpError } from "@/lib/http";
+import { daysAfter } from "./schedule";
 
 export async function recordMobileEvent(
   device: Device,
@@ -59,17 +60,26 @@ export async function recordMobileEvent(
           where: {
             userId,
             accountId,
-            date,
             amount,
             type,
-            ...(entry
-              ? {}
-              : {
-                  OR: [
-                    { importKey: null },
-                    { importKey: { startsWith: "android-entry:" } },
-                  ],
-                }),
+            OR: [
+              entry
+                ? { date }
+                : {
+                    date,
+                    OR: [
+                      { importKey: null },
+                      { importKey: { startsWith: "android-entry:" } },
+                    ],
+                  },
+              // A schedule may have recorded this bill on its due date, while
+              // the wallet was charged a few days earlier or later.
+              {
+                source: "recurring",
+                status: "confirmed",
+                date: { gte: daysAfter(date, -3), lte: daysAfter(date, 3) },
+              },
+            ],
           },
           select: { id: true },
         });

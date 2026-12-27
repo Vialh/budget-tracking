@@ -735,7 +735,10 @@ export function Profile({
           ? { theme: value("theme") as "light" | "dark" | "system" }
           : {}),
         ...(panel === "notifications"
-          ? { notificationsEnabled: data.has("notificationsEnabled") }
+          ? {
+              notificationsEnabled: data.has("notificationsEnabled"),
+              autoBudget: data.has("autoBudget"),
+            }
           : {}),
       });
       open(null);
@@ -753,7 +756,7 @@ export function Profile({
   const panelTitles: Record<Panel, string> = {
     edit: "Edit profile",
     security: "Security & privacy",
-    notifications: "Notifications",
+    notifications: "Notifications & automation",
     appearance: "Appearance",
     currency: "Currency & language",
     phone: "Android tracking",
@@ -950,14 +953,24 @@ export function Profile({
                 </Field>
               )}
               {panel === "notifications" && (
-                <label className="bd-checkbox">
-                  <input
-                    type="checkbox"
-                    name="notificationsEnabled"
-                    defaultChecked={snapshot.user.notificationsEnabled}
-                  />
-                  Enable budget alerts and bill reminders
-                </label>
+                <>
+                  <label className="bd-checkbox">
+                    <input
+                      type="checkbox"
+                      name="notificationsEnabled"
+                      defaultChecked={snapshot.user.notificationsEnabled}
+                    />
+                    Enable budget alerts and bill reminders
+                  </label>
+                  <label className="bd-checkbox">
+                    <input
+                      type="checkbox"
+                      name="autoBudget"
+                      defaultChecked={snapshot.user.autoBudget}
+                    />
+                    Copy last month&apos;s budgets when a new month starts
+                  </label>
+                </>
               )}
             </Toolbar>
           )}

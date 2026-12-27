@@ -40,6 +40,11 @@ import {
 import { parsePaymentText } from "@/lib/scan-text";
 import { ImportSheet } from "./import";
 import { balanceChanges } from "@/lib/finance/balance";
+import {
+  categoryFromHistory,
+  detectRecurring,
+  hasLookalike,
+} from "@/lib/finance/patterns";
 import { currencyFormatter } from "./ui";
 
 const types = [
@@ -207,6 +212,25 @@ export function TransactionEditor({
     );
   const categoryId = useWatch({ control, name: "categoryId" });
   const merchant = useWatch({ control, name: "merchant" });
+  // Fill the category from past entries until the user picks one.
+  const [pickedCategory, setPickedCategory] = useState(false);
+  const suggestCategory = (name: string, entryType: Transaction["type"]) =>
+    categoryFromHistory(
+      name,
+      entryType,
+      snapshot.transactions,
+      snapshot.categoryRules,
+      snapshot.categories,
+    );
+  function chooseCategory(id: string) {
+    setPickedCategory(true);
+    setValue("categoryId", id);
+  }
+  function fillCategory(name: string) {
+    if (transaction || pickedCategory) return;
+    const suggestion = suggestCategory(name, type);
+    if (suggestion) setValue("categoryId", suggestion);
+  }
   useEffect(() => {
     if (transaction) return;
     const previous = lastUsed(snapshot.user.id, "expense");
@@ -233,6 +257,7 @@ export function TransactionEditor({
 
   function changeType(value: Transaction["type"]) {
     setType(value);
+    setPickedCategory(false);
     const previous = lastUsed(snapshot.user.id, value).categoryId;
     const match = snapshot.categories.find(
       (category) => category.type === value && category.id === previous,
@@ -245,7 +270,13 @@ export function TransactionEditor({
             (c) => c.type === "income" && c.name === defaultName,
           )
         : undefined;
-    setValue("categoryId", preferred?.id ?? match?.id ?? "");
+    setValue(
+      "categoryId",
+      suggestCategory(merchant ?? "", value) ??
+        preferred?.id ??
+        match?.id ??
+        "",
+    );
   }
 
   async function save(values: QuickFields) {
@@ -337,12 +368,14 @@ export function TransactionEditor({
         (a) => a.name.toLowerCase() === result.wallet?.toLowerCase(),
       );
       setType(parsedType);
+      setPickedCategory(false);
       reset({
         amount: majorUnits(result.amount, currency),
         merchant: result.merchant,
         date: result.date || localDay(),
         accountId: matching.length === 1 ? matching[0].id : accountId,
-        categoryId: suggested?.id ?? "",
+        categoryId:
+          suggestCategory(result.merchant, parsedType) ?? suggested?.id ?? "",
         note: "",
         transferAccountId: "",
         remember: false,
@@ -597,7 +630,7 @@ export function TransactionEditor({
                 <button
                   type="button"
                   aria-pressed={!categoryId}
-                  onClick={() => setValue("categoryId", "")}
+                  onClick={() => chooseCategory("")}
                 >
                   Uncategorized
                 </button>
@@ -605,7 +638,7 @@ export function TransactionEditor({
                   <button
                     type="button"
                     aria-pressed={categoryId === category.id}
-                    onClick={() => setValue("categoryId", category.id)}
+                    onClick={() => chooseCategory(category.id)}
                     key={category.id}
                   >
                     <i style={{ backgroundColor: category.color }} />
@@ -626,7 +659,9 @@ export function TransactionEditor({
                   type === "transfer" ? "Transfer" : "e.g. Corner market"
                 }
                 maxLength={120}
-                {...register("merchant")}
+                {...register("merchant", {
+                  onChange: (event) => fillCategory(event.target.value),
+                })}
               />
             </Field>
             <Field label="Note (optional)">
@@ -831,6 +866,8 @@ function RuleEditor({
   onClose,
   rule,
   transaction,
+  frequency,
+  nextDate,
 }: {
   snapshot: Snapshot;
   money: Money;
@@ -838,6 +875,8 @@ function RuleEditor({
   onClose: () => void;
   rule?: Rule;
   transaction?: Transaction;
+  frequency?: Rule["frequency"];
+  nextDate?: string;
 }) {
   const [type, setType] = useState<Transaction["type"]>(
     rule?.type ?? transaction?.type ?? "expense",
@@ -867,6 +906,7 @@ function RuleEditor({
         endDate: get("endDate") || undefined,
         remindDays: Number(get("remindDays")),
         active: data.has("active"),
+        autoConfirm: data.has("autoConfirm"),
       });
       onClose();
     } catch (reason) {
@@ -983,7 +1023,7 @@ function RuleEditor({
           <Field label="Frequency">
             <select
               name="frequency"
-              defaultValue={rule?.frequency ?? "monthly"}
+              defaultValue={rule?.frequency ?? frequency ?? "monthly"}
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
@@ -1007,7 +1047,9 @@ function RuleEditor({
             <input
               name="startDate"
               type="date"
-              defaultValue={rule?.startDate.slice(0, 10) || localDay()}
+              defaultValue={
+                rule?.startDate.slice(0, 10) || nextDate || localDay()
+              }
               required
             />
           </Field>
@@ -1027,6 +1069,18 @@ function RuleEditor({
           />
           Active schedule
         </label>
+        <label className="bd-checkbox">
+          <input
+            type="checkbox"
+            name="autoConfirm"
+            defaultChecked={rule?.autoConfirm ?? false}
+          />
+          Record automatically without review
+        </label>
+        <p className="bd-form-note">
+          Possible duplicates and payments your wallet can&apos;t cover still
+          wait for review.
+        </p>
       </Toolbar>
       {rule && (
         <div className="bd-confirm">
@@ -1098,12 +1152,13 @@ export function Transactions({
 }) {
   type Tab =
     "all" | "income" | "expense" | "transfer" | "pending" | "recurring";
-  const [tab, setTab] = useState<Tab>(() =>
-    typeof window !== "undefined" &&
-    new URLSearchParams(window.location.search).get("view") === "recurring"
-      ? "recurring"
-      : "all",
-  );
+  const [tab, setTab] = useState<Tab>(() => {
+    const view =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("view")
+        : null;
+    return view === "recurring" || view === "pending" ? view : "all";
+  });
   const [query, setQuery] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const [filters, setFilters] = useState({
@@ -1118,8 +1173,11 @@ export function Transactions({
   const [ruleEditor, setRuleEditor] = useState<{
     rule?: Rule;
     transaction?: Transaction;
+    frequency?: Rule["frequency"];
+    nextDate?: string;
   } | null>(null);
   const [issue, setIssue] = useState("");
+  const [approving, setApproving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const pending = snapshot.transactions.filter(
     (item) => item.status === "pending",
@@ -1161,32 +1219,40 @@ export function Transactions({
     group.push(item);
     grouped.set(day, group);
   }
-  const candidateGroups = new Map<string, Transaction[]>();
-  const existingRules = new Set(
-    snapshot.rules.map((rule) => rule.merchant?.toLowerCase()),
-  );
-  for (const item of snapshot.transactions) {
-    if (
-      item.type !== "expense" ||
-      item.status !== "confirmed" ||
-      !item.merchant
-    )
-      continue;
-    const key = item.merchant.toLowerCase();
-    if (!existingRules.has(key))
-      candidateGroups.set(key, [...(candidateGroups.get(key) ?? []), item]);
-  }
-  const candidates = Array.from(candidateGroups.values())
-    .filter((items) => {
-      if (items.length < 3) return false;
-      const periods = new Set(items.map((item) => item.date.slice(0, 7)));
-      return (
-        periods.size >= 3 &&
-        items.slice(0, 3).every((item) => item.amount === items[0].amount)
+  const candidates =
+    tab === "recurring"
+      ? detectRecurring(snapshot.transactions, snapshot.rules, localDay())
+      : [];
+  // Held phone alerts always need a person. Imported and scheduled entries can
+  // be approved together unless they resemble something already recorded.
+  const clear =
+    tab === "pending"
+      ? filtered
+          .filter(
+            (item) =>
+              (item.source === "csv" || item.source === "recurring") &&
+              !hasLookalike(item, snapshot.transactions),
+          )
+          .slice(0, 500)
+      : [];
+  async function approveClear() {
+    setIssue("");
+    setApproving(true);
+    try {
+      await mutate({
+        action: "transaction.approveMany",
+        ids: clear.map((item) => item.id),
+      });
+    } catch (reason) {
+      setIssue(
+        reason instanceof Error
+          ? reason.message
+          : "Could not approve the transactions.",
       );
-    })
-    .map((items) => items[0])
-    .slice(0, 4);
+    } finally {
+      setApproving(false);
+    }
+  }
 
   return (
     <>
@@ -1281,6 +1347,7 @@ export function Transactions({
                               snapshot.user.locale,
                             )
                           : "Paused"}
+                        {rule.active && rule.autoConfirm && " · Automatic"}
                       </small>
                     </span>
                     <span className="bd-transaction-amount">
@@ -1299,26 +1366,38 @@ export function Transactions({
           </Card>
           {candidates.length > 0 && (
             <Card
-              title="Possible subscriptions"
-              subtitle="These merchants appear regularly with the same amount."
+              title="Repeating payments"
+              subtitle="Found in your history. Create a schedule to track them."
             >
               <div className="bd-list">
-                {candidates.map((item) => (
-                  <div className="bd-list-row" key={item.id}>
-                    <BadgeIcon icon="repeat" />
-                    <div>
-                      <strong>{item.merchant}</strong>
-                      <small>{money(item.amount)}</small>
+                {candidates.map(
+                  ({ transaction: item, frequency, nextDate }) => (
+                    <div className="bd-list-row" key={item.id}>
+                      <BadgeIcon icon="repeat" />
+                      <div>
+                        <strong>{item.merchant}</strong>
+                        <small>
+                          {money(item.amount)} · {frequency} ·{" "}
+                          {item.type === "income" ? "Expected" : "Due"}{" "}
+                          {dateLabel(nextDate, undefined, snapshot.user.locale)}
+                        </small>
+                      </div>
+                      <button
+                        className="bd-button bd-secondary"
+                        type="button"
+                        onClick={() =>
+                          setRuleEditor({
+                            transaction: item,
+                            frequency,
+                            nextDate,
+                          })
+                        }
+                      >
+                        Create schedule
+                      </button>
                     </div>
-                    <button
-                      className="bd-button bd-secondary"
-                      type="button"
-                      onClick={() => setRuleEditor({ transaction: item })}
-                    >
-                      Create schedule
-                    </button>
-                  </div>
-                ))}
+                  ),
+                )}
               </div>
             </Card>
           )}
@@ -1449,6 +1528,23 @@ export function Transactions({
                   }
                 />
               </Field>
+            </div>
+          )}
+          {clear.length > 1 && (
+            <div className="bd-bulk">
+              <span>
+                {clear.length} imported or scheduled entries have no likely
+                duplicate.
+              </span>
+              <button
+                type="button"
+                className="bd-button bd-primary"
+                disabled={approving}
+                onClick={() => void approveClear()}
+              >
+                <Check size={16} />
+                {approving ? "Approving…" : "Approve " + clear.length}
+              </button>
             </div>
           )}
           {grouped.size ? (

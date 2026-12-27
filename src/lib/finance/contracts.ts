@@ -118,6 +118,12 @@ const actions = z.discriminatedUnion("action", [
   z.object({ action: z.literal("transaction.approve"), id }).strict(),
   z
     .object({
+      action: z.literal("transaction.approveMany"),
+      ids: z.array(id).min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal("transaction.import"),
       fileFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
       rows: z.array(importRow).min(1).max(200),
@@ -193,6 +199,7 @@ const actions = z.discriminatedUnion("action", [
       endDate: financeDate.nullish(),
       active: z.boolean().optional(),
       remindDays: z.number().int().min(0).max(30).optional(),
+      autoConfirm: z.boolean().optional(),
     })
     .strict(),
   z.object({ action: z.literal("rule.delete"), id }).strict(),
@@ -215,6 +222,7 @@ const actions = z.discriminatedUnion("action", [
       locale: locale.optional(),
       theme: theme.optional(),
       notificationsEnabled: z.boolean().optional(),
+      autoBudget: z.boolean().optional(),
     })
     .strict(),
   z
@@ -363,6 +371,7 @@ export type FinanceRule = Omit<
   endDate: string | null;
   active: boolean;
   remindDays: number;
+  autoConfirm: boolean;
 };
 export type FinanceCategoryRule = {
   id: string;
@@ -383,6 +392,7 @@ export type FinanceSnapshot = FinanceTransactionPage & {
     locale: string;
     theme: string;
     notificationsEnabled: boolean;
+    autoBudget: boolean;
     incomePreference: string;
     onboarded: boolean;
     onboardedAt?: string | null;

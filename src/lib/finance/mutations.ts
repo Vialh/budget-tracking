@@ -1,3 +1,5 @@
+import { randomInt } from "node:crypto";
+import { setTimeout as wait } from "node:timers/promises";
 import { Prisma } from "@/generated/prisma/client";
 import { balanceChanges } from "@/lib/finance/balance";
 import { checkFunds } from "@/lib/finance/funds";
@@ -44,10 +46,24 @@ function requireUpdated(result: { count: number }): void {
     throw new FinanceAccessError("Finance resource is unavailable.");
 }
 
+// Postgres can report a conflict during a query (P2034) or only at commit, where
+// the driver adapter throws its own error. Both are safe to run again.
+export function isWriteConflict(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError)
+    return error.code === "P2034";
+  return (
+    error instanceof Error &&
+    error.name === "DriverAdapterError" &&
+    (error.message === "TransactionWriteConflict" ||
+      (error.cause as { kind?: unknown } | undefined)?.kind ===
+        "TransactionWriteConflict")
+  );
+}
+
 export async function serializable<T>(
   work: (tx: Tx) => Promise<T>,
   {
-    attempts = 3,
+    attempts = 5,
     timeout = 12_000,
     maxWait,
   }: { attempts?: number; timeout?: number; maxWait?: number } = {},
@@ -60,12 +76,9 @@ export async function serializable<T>(
         maxWait,
       });
     } catch (error) {
-      if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== "P2034" ||
-        attempt + 1 >= attempts
-      )
-        throw error;
+      if (!isWriteConflict(error) || attempt + 1 >= attempts) throw error;
+      // Wait a little longer each time so the same changes do not collide again.
+      await wait(randomInt(10, 40 * 2 ** attempt));
     }
   }
 }
@@ -259,6 +272,7 @@ async function saveRule(tx: Tx, userId: string, action: Action<"rule.save">) {
     nextRunAt,
     active: active && (!endDate || nextRunAt <= endDate),
     remindDays: action.remindDays,
+    autoConfirm: action.autoConfirm,
   };
   if (!action.id)
     return tx.recurringRule.create({
@@ -406,12 +420,47 @@ async function saveSettings(
         locale: action.locale,
         theme: action.theme,
         notificationsEnabled: action.notificationsEnabled,
+        autoBudget: action.autoBudget,
       },
     }),
   );
   if (action.incomePreference)
     await ensureIncomeCategories(tx, userId, action.incomePreference);
   return {};
+}
+
+async function approveMany(tx: Tx, userId: string, requested: string[]) {
+  const ids = Array.from(new Set(requested.map((id) => id.toLowerCase())));
+  const entries = await tx.transaction.findMany({
+    where: { userId, id: { in: ids } },
+    select: {
+      id: true,
+      amount: true,
+      type: true,
+      accountId: true,
+      transferAccountId: true,
+      status: true,
+    },
+  });
+  if (entries.length !== ids.length)
+    throw new FinanceAccessError("Finance resource is unavailable.");
+  const pending = entries.filter((entry) => entry.status === "pending");
+  const { count } = await tx.transaction.updateMany({
+    where: {
+      userId,
+      id: { in: pending.map((entry) => entry.id) },
+      status: "pending",
+    },
+    data: { status: "confirmed" },
+  });
+  const changes = new Map<string, number>();
+  for (const entry of pending) {
+    const effect = balanceChanges(null, { ...entry, status: "confirmed" });
+    for (const [id, delta] of effect)
+      changes.set(id, (changes.get(id) ?? 0) + delta);
+  }
+  await checkFunds(tx, userId, changes);
+  return { approved: count };
 }
 
 async function applyFinanceAction(
@@ -438,6 +487,8 @@ async function applyFinanceAction(
         }),
       );
       return {};
+    case "transaction.approveMany":
+      return approveMany(tx, userId, action.ids);
     case "account.reconcile":
       return reconcile(tx, userId, action);
     case "account.save": {
