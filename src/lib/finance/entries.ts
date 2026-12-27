@@ -7,6 +7,7 @@ import {
   FinanceAccessError,
   owned,
 } from "./ownership";
+import { merchantKey } from "./patterns";
 import { utcDate } from "./schedule";
 
 type EntryFields = {
@@ -20,14 +21,6 @@ type EntryFields = {
   note?: string | null;
 };
 type ImportAction = Extract<FinanceAction, { action: "transaction.import" }>;
-
-export function merchantKey(name: string): string {
-  return Array.from(
-    name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase(),
-  )
-    .slice(0, 120)
-    .join("");
-}
 
 export async function learnCategory(
   tx: Prisma.TransactionClient,
@@ -171,6 +164,25 @@ export async function importEntries(
     where: { userId, merchant: { in: merchants }, category: { userId } },
     select: { merchant: true, categoryId: true },
   });
+  // Without a saved rule, reuse the latest category chosen for the merchant.
+  const history = merchants.length
+    ? await tx.transaction.findMany({
+        where: {
+          userId,
+          status: "confirmed",
+          categoryId: { not: null },
+          merchant: { in: merchants, mode: "insensitive" },
+        },
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }],
+        take: 2000,
+        select: { merchant: true, categoryId: true, type: true },
+      })
+    : [];
+  const historyIds = new Map<string, string>();
+  for (const { merchant, categoryId, type } of history) {
+    const key = `${type}:${merchantKey(merchant ?? "")}`;
+    if (categoryId && !historyIds.has(key)) historyIds.set(key, categoryId);
+  }
   const [accounts, categories, entries] = await Promise.all([
     tx.account.findMany({
       where: { userId, id: { in: accountIds }, archivedAt: null },
@@ -179,7 +191,13 @@ export async function importEntries(
     tx.category.findMany({
       where: {
         userId,
-        id: { in: [...categoryIds, ...rules.map((rule) => rule.categoryId)] },
+        id: {
+          in: [
+            ...categoryIds,
+            ...rules.map((rule) => rule.categoryId),
+            ...historyIds.values(),
+          ],
+        },
       },
       select: { id: true, type: true },
     }),
@@ -224,10 +242,13 @@ export async function importEntries(
     const key = contentKey(row);
     if (matches.has(key) && !row.allowDuplicate) continue;
     matches.add(key);
-    const rule = ruleIds.get(merchantKey(row.merchant ?? ""));
+    const merchant = merchantKey(row.merchant ?? "");
     const categoryId =
       row.categoryId ??
-      (rule && categoryTypes.get(rule) === row.type ? rule : null);
+      [ruleIds.get(merchant), historyIds.get(`${row.type}:${merchant}`)].find(
+        (id) => id && categoryTypes.get(id) === row.type,
+      ) ??
+      null;
     data.push({
       ...entryData(row, categoryId),
       userId,

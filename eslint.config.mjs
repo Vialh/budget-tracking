@@ -12,5 +12,6 @@ export default defineConfig([
     "next-env.d.ts",
     "coverage/**",
     "src/generated/**",
+    "public/scan-v1/**",
   ]),
 ]);

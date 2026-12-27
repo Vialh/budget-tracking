@@ -2,6 +2,16 @@
 
 Budgetly is a personal budgeting app for tracking income, expenses, account transfers, budgets, savings goals and recurring bills. It uses the Next.js App Router and PostgreSQL, with a responsive web interface and installable PWA manifest.
 
+## What runs automatically
+
+- **Budgets** carry over from last month when a new month starts. A month you already started, or cleared, is left alone. Turn this off under Profile → Notifications & automation.
+- **Recurring entries** are created on their due date. Schedules set to "Record automatically" are confirmed straight away, unless the wallet cannot cover the payment, a matching entry already exists within three days, or the wallet was reconciled after the due date. Those wait under Needs review.
+- **Categories** are filled in from saved merchant rules, then from the latest confirmed entry for that merchant.
+- **Repeating payments** are found from at least three evenly spaced entries with similar amounts, and offered as schedules.
+- **Alerts** cover upcoming bills, wallets that may not cover a bill, budget levels and a spending pace that would pass the monthly budget.
+
+The daily jobs run at 01:10 and 01:30 UTC. Open pages refresh when you return to them.
+
 ## Run locally
 
 1. Use Node.js 22 or 24 and npm. Create a disposable development database or Neon branch.
@@ -22,7 +32,7 @@ Budgetly is a personal budgeting app for tracking income, expenses, account tran
 | CRON_SECRET                                      | Separate random bearer secret. Use at least 32 random bytes.                                                                                             |
 | UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN | Upstash Redis REST credentials for per-user and IP rate limits. With Vercel Marketplace, use the managed `KV_REST_API_URL` and `KV_REST_API_TOKEN` pair. |
 | RESEND_API_KEY, EMAIL_FROM                       | Sending-only Resend API key and a verified sender email address.                                                                                         |
-| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional server extraction API. Quick Add runs locally without a key.                                                                      |
+| ANTHROPIC_API_KEY, ANTHROPIC_MODEL               | Optional server extraction API. Quick Add runs locally without a key.                                                                                    |
 | SENTRY_DSN                                       | Optional server error monitoring. Personal data and raw exception messages are stripped before sending.                                                  |
 
 Run `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))"` separately for each secret. Move values directly into your password manager and deployment environment.

@@ -49,6 +49,9 @@ import {
   type Transaction,
 } from "./ui";
 import { ReconcileBalance } from "./reconcile";
+import { monthOutlook, type MonthOutlook } from "@/lib/finance/forecast";
+import { detectRecurring } from "@/lib/finance/patterns";
+import { utcDate } from "@/lib/finance/schedule";
 import type { Mutate } from "./ui";
 import { TransactionRows } from "./transactions";
 
@@ -492,6 +495,62 @@ function Stat({
   );
 }
 
+function outlookFor(snapshot: Snapshot, today: string) {
+  return monthOutlook(
+    snapshot.transactions.map((item) => ({
+      ...item,
+      date: new Date(item.date),
+    })),
+    snapshot.rules.map((rule) => ({
+      ...rule,
+      startDate: new Date(rule.startDate),
+      nextRunAt: new Date(rule.nextRunAt),
+      endDate: rule.endDate ? new Date(rule.endDate) : null,
+    })),
+    utcDate(today),
+  );
+}
+
+function OutlookCard({
+  outlook,
+  budget,
+  money,
+}: {
+  outlook: MonthOutlook;
+  budget: number;
+  money: Money;
+}) {
+  const { spent, upcoming, projected } = outlook;
+  const difference = projected === null ? 0 : budget - projected;
+  return (
+    <Card title="Month outlook" subtitle="Based on your bills and daily pace">
+      <dl className="bd-outlook">
+        <div>
+          <dt>Spent so far</dt>
+          <dd>{money(spent)}</dd>
+        </div>
+        <div>
+          <dt>Bills still due</dt>
+          <dd>{money(upcoming)}</dd>
+        </div>
+        <div>
+          <dt>Expected by month end</dt>
+          <dd>{projected === null ? "—" : money(projected)}</dd>
+        </div>
+      </dl>
+      <p className="bd-form-note">
+        {projected === null
+          ? "An estimate appears after a week with at least five expenses."
+          : !budget
+            ? "Set a monthly budget to compare this estimate."
+            : difference >= 0
+              ? money(difference) + " under your monthly budget."
+              : money(-difference) + " over your monthly budget."}
+      </p>
+    </Card>
+  );
+}
+
 function UpcomingBills({
   snapshot,
   money,
@@ -503,6 +562,11 @@ function UpcomingBills({
     .filter((item) => item.active && item.type === "expense")
     .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))
     .slice(0, 4);
+  const found = detectRecurring(
+    snapshot.transactions,
+    snapshot.rules,
+    localDay(),
+  ).length;
   return (
     <Card
       title="Upcoming bills"
@@ -536,6 +600,14 @@ function UpcomingBills({
           title="No upcoming bills"
           detail="Recurring expenses will show up here."
         />
+      )}
+      {found > 0 && (
+        <Link className="bd-text-action" href="/transactions?view=recurring">
+          {found === 1
+            ? "1 repeating payment found"
+            : found + " repeating payments found"}{" "}
+          <ArrowRight size={14} />
+        </Link>
       )}
     </Card>
   );
@@ -594,12 +666,16 @@ export function Home({
   const liveMonth = localDay(now).slice(0, 7);
   const current = totals(monthTransactions(snapshot, month));
   const budget = budgetFor(snapshot, liveMonth);
-  const spent = totals(monthTransactions(snapshot, liveMonth)).expense;
+  const outlook = outlookFor(snapshot, localDay(now));
+  const left = Math.max(0, budget - outlook.spent - outlook.upcoming);
+  const pending = snapshot.transactions.filter(
+    (item) => item.status === "pending",
+  ).length;
   const days =
     new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() -
     now.getDate() +
     1;
-  const safe = Math.floor(Math.max(0, budget - spent) / days);
+  const safe = Math.floor(left / days);
   const accounts = snapshot.accounts.filter((item) => !item.archivedAt);
   const balance = accounts.reduce((sum, item) => sum + item.balance, 0);
   const recent = snapshot.transactions
@@ -620,6 +696,22 @@ export function Home({
         />
       </div>
       {securityPrompt}
+      {pending > 0 && (
+        <div className="bd-alert">
+          <CircleAlert size={19} />
+          <div>
+            <strong>
+              {pending === 1
+                ? "1 transaction needs review"
+                : pending + " transactions need review"}
+            </strong>
+            <p>They won&apos;t change your balance until you approve them.</p>
+            <Link className="bd-text-action" href="/transactions?view=pending">
+              Review now <ArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
+      )}
       <div className="bd-overview-grid">
         <section className="bd-hero">
           <div className="bd-hero-art" aria-hidden="true">
@@ -636,11 +728,14 @@ export function Home({
           <strong>{budget ? money(safe) : "—"}</strong>
           <p>
             {budget
-              ? money(Math.max(0, budget - spent)) +
-                " left over " +
+              ? money(left) +
+                " left for " +
                 days +
                 " " +
-                (days === 1 ? "day" : "days")
+                (days === 1 ? "day" : "days") +
+                (outlook.upcoming
+                  ? ", after " + money(outlook.upcoming) + " in bills"
+                  : "")
               : "Set a monthly budget to see your daily amount."}
           </p>
           <button type="button" className="bd-hero-action" onClick={onBudget}>
@@ -708,6 +803,7 @@ export function Home({
           )}
         </Card>
         <div className="bd-stack">
+          <OutlookCard outlook={outlook} budget={budget} money={money} />
           <UpcomingBills snapshot={snapshot} money={money} />
           <Card
             title="Savings goals"

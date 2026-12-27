@@ -161,6 +161,25 @@ export default function Dashboard({ view }: { view: View }) {
     return () => controller.abort();
   }, [refresh]);
 
+  // Pick up entries from the phone, the daily schedule or another tab.
+  useEffect(() => {
+    let last = Date.now();
+    const update = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 30_000)
+        return;
+      last = Date.now();
+      void refresh().catch(() => undefined);
+    };
+    const timer = window.setInterval(update, 5 * 60_000);
+    window.addEventListener("focus", update);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [refresh]);
+
   useEffect(() => {
     const refreshSession = () => {
       void fetch("/api/auth/session", { cache: "no-store" }).catch(

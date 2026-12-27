@@ -7,6 +7,8 @@ import {
   calculateBudgets,
   monthlyExpenseTotals,
 } from "./budget-math";
+import { monthOutlook } from "./forecast";
+import { readBalances } from "./funds";
 import { serializable } from "./mutations";
 import { owned } from "./ownership";
 import { advanceOccurrence, dayAt, daysAfter, monthAt } from "./schedule";
@@ -178,12 +180,179 @@ export async function createRecurringForRule(
         },
       });
       if (!updated.count || !entries.length) return 0;
+      const { count } = await tx.transaction.createMany({
+        data: entries,
+        skipDuplicates: true,
+      });
+      if (rule.autoConfirm && count) await confirmScheduled(tx, rule, entries);
+      return count;
+    },
+    { attempts: 5, timeout: 3500, maxWait: 1500 },
+  );
+}
+
+type ScheduledRule = {
+  id: string;
+  userId: string;
+  name: string;
+  type: "income" | "expense" | "transfer";
+  amount: number;
+  accountId: string;
+  transferAccountId: string | null;
+};
+
+// Record a scheduled entry without asking only when it is safe. Anything already
+// entered, already covered by a balance check, or short of funds stays pending.
+async function confirmScheduled(
+  tx: Prisma.TransactionClient,
+  rule: ScheduledRule,
+  entries: Prisma.TransactionCreateManyInput[],
+) {
+  const { userId } = rule;
+  const accountIds = [rule.accountId, rule.transferAccountId].filter(
+    (id) => id !== null,
+  );
+  const account =
+    rule.type === "income"
+      ? null
+      : await tx.account.findFirst({
+          where: {
+            ...owned(userId, rule.accountId),
+            type: { not: "credit_card" },
+          },
+          select: { id: true, openingBalance: true },
+        });
+  let available = account
+    ? ((await readBalances(tx, userId, [account])).get(account.id) ?? 0)
+    : Infinity;
+  const safe: string[] = [];
+  for (const entry of entries) {
+    const date = new Date(entry.date);
+    const [match, checked] = await Promise.all([
+      tx.transaction.findFirst({
+        where: {
+          userId,
+          accountId: rule.accountId,
+          type: rule.type,
+          amount: rule.amount,
+          status: "confirmed",
+          OR: [
+            { recurringRuleId: null },
+            { recurringRuleId: { not: rule.id } },
+          ],
+          date: { gte: daysAfter(date, -3), lte: daysAfter(date, 3) },
+        },
+        select: { id: true },
+      }),
+      tx.walletReconciliation.findFirst({
+        where: {
+          userId,
+          accountId: { in: accountIds },
+          createdAt: { gte: date },
+        },
+        select: { id: true },
+      }),
+    ]);
+    if (match || checked || available < rule.amount) continue;
+    available -= rule.amount;
+    if (entry.importKey) safe.push(entry.importKey);
+  }
+  if (safe.length)
+    await tx.transaction.updateMany({
+      where: { userId, importKey: { in: safe }, status: "pending" },
+      data: { status: "confirmed" },
+    });
+  if (safe.length === entries.length) return;
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { notificationsEnabled: true },
+  });
+  const last = entries.at(-1);
+  if (user?.notificationsEnabled && last)
+    await tx.notification.createMany({
+      data: {
+        userId,
+        kind: "review",
+        dedupeKey: `review:${rule.id}:${dayString(new Date(last.date))}`,
+        message: `${rule.name} was not recorded automatically. Check it under Needs review.`,
+      },
+      skipDuplicates: true,
+    });
+}
+
+// Carry budgets into a new month once. A month the user already started, or
+// cleared on purpose, is left alone.
+export async function carryBudgets(now = new Date()) {
+  const month = monthAt(now);
+  const deadline = performance.now() + 10_000;
+  let copied = 0;
+  let failed = 0;
+  let cursor: string | undefined;
+  while (performance.now() < deadline) {
+    const users = await db.user.findMany({
+      where: {
+        id: cursor ? { gt: cursor } : undefined,
+        autoBudget: true,
+        OR: [{ budgetMonth: null }, { budgetMonth: { lt: month } }],
+        budgets: { some: { month: monthAt(month, -1) } },
+      },
+      orderBy: { id: "asc" },
+      take: 64,
+      select: { id: true },
+    });
+    if (!users.length) break;
+    cursor = users.at(-1)?.id;
+    for (let offset = 0; offset < users.length; offset += 3) {
+      const results = await Promise.allSettled(
+        users
+          .slice(offset, offset + 3)
+          .map(({ id }) => carryBudgetsForUser(id, month)),
+      );
+      for (const result of results) {
+        if (result.status === "fulfilled") copied += result.value;
+        else failed += 1;
+      }
+    }
+  }
+  if (failed)
+    console.error(
+      JSON.stringify({ event: "finance_budget_carry_failures", failed }),
+    );
+  return copied;
+}
+
+export function carryBudgetsForUser(userId: string, month: Date) {
+  return serializable(
+    async (tx) => {
+      const claimed = await tx.user.updateMany({
+        where: {
+          id: userId,
+          autoBudget: true,
+          OR: [{ budgetMonth: null }, { budgetMonth: { lt: month } }],
+        },
+        data: { budgetMonth: month },
+      });
+      if (!claimed.count) return 0;
+      if (await tx.budget.count({ where: { userId, month } })) return 0;
+      const previous = await tx.budget.findMany({
+        where: { userId, month: monthAt(month, -1) },
+        select: { scope: true, categoryId: true, limit: true, rollover: true },
+      });
+      if (!previous.length) return 0;
       return (
-        await tx.transaction.createMany({ data: entries, skipDuplicates: true })
+        await tx.budget.createMany({
+          data: previous.map((budget) => ({ ...budget, userId, month })),
+          skipDuplicates: true,
+        })
       ).count;
     },
-    { attempts: 2, timeout: 3500, maxWait: 1500 },
+    { attempts: 5, timeout: 3500, maxWait: 1500 },
   );
+}
+
+export async function runDailyFinance(now = new Date()) {
+  const budgets = await carryBudgets(now);
+  return { ...(await createRecurringTransactions(now)), budgets };
 }
 
 async function createBillReminders(today: Date): Promise<number> {
@@ -229,6 +398,59 @@ async function createBillReminders(today: Date): Promise<number> {
   return writeNotifications(notifications);
 }
 
+// Warn before a scheduled bill is due when its wallet cannot cover it.
+async function createFundsWarnings(today: Date): Promise<number> {
+  const rules = await db.recurringRule.findMany({
+    where: {
+      active: true,
+      type: "expense",
+      nextRunAt: { gt: today, lte: daysAfter(today, 30) },
+      account: { archivedAt: null, type: { not: "credit_card" } },
+      user: { notificationsEnabled: true },
+    },
+    orderBy: [{ nextRunAt: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      userId: true,
+      name: true,
+      amount: true,
+      nextRunAt: true,
+      remindDays: true,
+      account: { select: { id: true, name: true, openingBalance: true } },
+    },
+  });
+  const wallets = new Map<string, typeof rules>();
+  for (const rule of rules) {
+    if (rule.nextRunAt > daysAfter(today, rule.remindDays)) continue;
+    const group = wallets.get(rule.account.id);
+    if (group) group.push(rule);
+    else wallets.set(rule.account.id, [rule]);
+  }
+  const notifications: Prisma.NotificationCreateManyInput[] = [];
+  const groups = Array.from(wallets.values());
+  for (let offset = 0; offset < groups.length; offset += 8) {
+    await Promise.all(
+      groups.slice(offset, offset + 8).map(async (group) => {
+        const { userId, account } = group[0];
+        let left =
+          (await readBalances(db, userId, [account])).get(account.id) ?? 0;
+        for (const rule of group) {
+          left -= rule.amount;
+          if (left >= 0) continue;
+          const due = dayString(rule.nextRunAt);
+          notifications.push({
+            userId,
+            kind: "funds",
+            dedupeKey: `funds:${rule.id}:${due}`,
+            message: `${account.name} may not cover ${rule.name}, due on ${due}.`,
+          });
+        }
+      }),
+    );
+  }
+  return writeNotifications(notifications);
+}
+
 async function writeNotifications(
   notifications: Prisma.NotificationCreateManyInput[],
 ) {
@@ -254,7 +476,7 @@ async function createBudgetAlerts(today: Date): Promise<number> {
     const owners = users.slice(offset, offset + 8);
     const pending = await Promise.all(
       owners.map(async ({ id: userId }) => {
-        const [budgets, expenses, categories] = await db.$transaction(
+        const [budgets, expenses, categories, rules] = await db.$transaction(
           [
             db.budget.findMany({
               where: { userId, month: { lte: month } },
@@ -267,11 +489,30 @@ async function createBudgetAlerts(today: Date): Promise<number> {
                 type: "expense",
                 status: "confirmed",
               },
-              select: { categoryId: true, amount: true, date: true },
+              select: {
+                categoryId: true,
+                amount: true,
+                date: true,
+                type: true,
+                status: true,
+                source: true,
+              },
             }),
             db.category.findMany({
               where: { userId, type: "expense" },
               select: { id: true, name: true },
+            }),
+            db.recurringRule.findMany({
+              where: { userId, active: true, type: "expense" },
+              select: {
+                type: true,
+                amount: true,
+                active: true,
+                frequency: true,
+                startDate: true,
+                nextRunAt: true,
+                endDate: true,
+              },
             }),
           ],
           { isolationLevel: "RepeatableRead" },
@@ -288,15 +529,26 @@ async function createBudgetAlerts(today: Date): Promise<number> {
           const label = budget.categoryId
             ? (categoryNames.get(budget.categoryId) ?? "Category")
             : "Monthly";
-          for (const level of [50, 80, 100]) {
-            if (total * 100 < budget.effectiveLimit * level) continue;
+          // One large expense can pass several levels. Report the highest only.
+          const level = [100, 80, 50].find(
+            (value) => total * 100 >= budget.effectiveLimit * value,
+          );
+          if (level)
             alerts.push({
               userId,
               kind: "budget",
               dedupeKey: `budget:${monthValue}:${budget.categoryId ?? "total"}:${level}`,
               message: `${label} budget reached ${level}%.`,
             });
-          }
+          if (budget.categoryId || total >= budget.effectiveLimit) continue;
+          const { projected } = monthOutlook(expenses, rules, today);
+          if (projected && projected > budget.effectiveLimit * 1.05)
+            alerts.push({
+              userId,
+              kind: "pace",
+              dedupeKey: `pace:${monthValue}`,
+              message: `At this pace you may go ${Math.round((projected / budget.effectiveLimit - 1) * 100)}% over your monthly budget.`,
+            });
         }
         return alerts;
       }),
@@ -308,9 +560,10 @@ async function createBudgetAlerts(today: Date): Promise<number> {
 
 export async function sendFinanceReminders(now = new Date()) {
   const today = dayAt(now);
-  const [bills, budgets] = await Promise.all([
+  const [bills, budgets, funds] = await Promise.all([
     createBillReminders(today),
     createBudgetAlerts(today),
+    createFundsWarnings(today),
   ]);
-  return { bills, budgets };
+  return { bills, budgets, funds };
 }

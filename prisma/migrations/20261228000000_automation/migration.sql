@@ -1,0 +1,4 @@
+ALTER TABLE "User"
+  ADD COLUMN "autoBudget" BOOLEAN NOT NULL DEFAULT true,
+  ADD COLUMN "budgetMonth" DATE;
+ALTER TABLE "RecurringRule" ADD COLUMN "autoConfirm" BOOLEAN NOT NULL DEFAULT false;

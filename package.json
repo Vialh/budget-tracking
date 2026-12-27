@@ -64,6 +64,7 @@
     "typescript": "5.9.3"
   },
   "overrides": {
+    "mysql2": "3.27.0",
     "@prisma/config": {
       "effect": "3.22.1"
     }

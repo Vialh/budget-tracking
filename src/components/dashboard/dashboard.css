@@ -1005,6 +1005,38 @@
   padding: 0;
   margin-left: auto;
 }
+.bd-alert .bd-text-action {
+  margin-top: 6px;
+}
+.bd-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bd-surface);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 12px 0;
+}
+.bd-outlook {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.bd-outlook > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bd-outlook dt {
+  color: var(--bd-muted);
+}
+.bd-outlook dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .bd-sort-line {
   display: flex;
   justify-content: flex-end;
