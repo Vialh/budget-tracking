@@ -147,6 +147,7 @@ function AccountEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [archive, setArchive] = useState(false);
+  const [type, setType] = useState<Account["type"]>(current?.type ?? "cash");
   async function perform(data?: FormData) {
     setBusy(true);
     setError("");
@@ -156,8 +157,10 @@ function AccountEditor({
           action: "account.save",
           id: current?.id,
           name: String(data.get("name") ?? ""),
-          type: String(data.get("type")) as Account["type"],
+          type,
           openingBalance: minorUnits(data.get("balance"), currency),
+          statementDay: Number(data.get("statementDay")) || null,
+          dueDay: Number(data.get("dueDay")) || null,
         });
       else if (current)
         await mutate({ action: "account.archive", id: current.id });
@@ -189,7 +192,11 @@ function AccountEditor({
           />
         </Field>
         <Field label="Account type">
-          <select name="type" defaultValue={current?.type ?? "cash"}>
+          <select
+            name="type"
+            value={type}
+            onChange={(event) => setType(event.target.value as Account["type"])}
+          >
             {accountTypes.map(([key, label]) => (
               <option value={key} key={key}>
                 {label}
@@ -206,6 +213,38 @@ function AccountEditor({
             allowZero
           />
         </Field>
+        {type === "credit_card" && (
+          <>
+            <div className="bd-form-grid">
+              <Field label="Statement day (optional)">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  name="statementDay"
+                  min={1}
+                  max={31}
+                  placeholder="e.g. 5"
+                  defaultValue={current?.statementDay ?? ""}
+                />
+              </Field>
+              <Field label="Payment due day (optional)">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  name="dueDay"
+                  min={1}
+                  max={31}
+                  placeholder="e.g. 26"
+                  defaultValue={current?.dueDay ?? ""}
+                />
+              </Field>
+            </div>
+            <p className="bd-form-note">
+              Enter money you owe as a negative balance. Add both days to see
+              what is due and get a reminder.
+            </p>
+          </>
+        )}
       </Toolbar>
       {current && (
         <div className="bd-confirm">

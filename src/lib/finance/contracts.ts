@@ -67,6 +67,7 @@ const accountFields = {
   type: z.enum(accountTypes),
   openingBalance,
 };
+const monthDay = z.number().int().min(1).max(31).nullish();
 const categoryFields = {
   name: label(40),
   type: z.enum(categoryTypes),
@@ -134,6 +135,8 @@ const actions = z.discriminatedUnion("action", [
       action: z.literal("account.save"),
       id: id.optional(),
       ...accountFields,
+      statementDay: monthDay,
+      dueDay: monthDay,
     })
     .strict(),
   z
@@ -185,8 +188,10 @@ const actions = z.discriminatedUnion("action", [
       id,
       amount: signedAmount,
       date: financeDate.optional(),
+      accountId: optionalId,
     })
     .strict(),
+  z.object({ action: z.literal("goal.link"), id, accountId: id }).strict(),
   z.object({ action: z.literal("goal.delete"), id }).strict(),
   z
     .object({
@@ -271,6 +276,16 @@ export const financeActionSchema = actions.superRefine((operation, ctx) => {
       message: "The end date must be on or after the start date.",
     });
   }
+  if (
+    operation.action === "account.save" &&
+    (operation.statementDay == null) !== (operation.dueDay == null)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["dueDay"],
+      message: "Enter both the statement day and the due day.",
+    });
+  }
   if (operation.action === "transaction.import") {
     const identities = new Set(
       operation.rows.map((row) => `${row.accountId}:${row.rowIndex}`),
@@ -314,6 +329,9 @@ export type FinanceAccount = {
     createdAt: string;
   }[];
   balance: number;
+  reserved: number;
+  statementDay: number | null;
+  dueDay: number | null;
   archivedAt: string | null;
 };
 export type FinanceCategory = {
@@ -352,6 +370,7 @@ export type FinanceGoal = {
   deadline: string | null;
   icon: string;
   balance: number;
+  wallets: { accountId: string | null; amount: number }[];
 };
 export type FinanceNotification = {
   id: string;

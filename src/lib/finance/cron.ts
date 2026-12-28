@@ -5,8 +5,10 @@ import { env } from "@/lib/env";
 import {
   budgetKey,
   calculateBudgets,
+  categoryParents,
   monthlyExpenseTotals,
 } from "./budget-math";
+import { statementDates, statementOwed } from "./cards";
 import { monthOutlook } from "./forecast";
 import { readBalances } from "./funds";
 import { serializable } from "./mutations";
@@ -187,7 +189,7 @@ export async function createRecurringForRule(
       if (rule.autoConfirm && count) await confirmScheduled(tx, rule, entries);
       return count;
     },
-    { attempts: 5, timeout: 3500, maxWait: 1500 },
+    { attempts: 8, timeout: 3500, maxWait: 1500 },
   );
 }
 
@@ -346,7 +348,7 @@ export function carryBudgetsForUser(userId: string, month: Date) {
         })
       ).count;
     },
-    { attempts: 5, timeout: 3500, maxWait: 1500 },
+    { attempts: 8, timeout: 3500, maxWait: 1500 },
   );
 }
 
@@ -451,6 +453,70 @@ async function createFundsWarnings(today: Date): Promise<number> {
   return writeNotifications(notifications);
 }
 
+async function createCardReminders(today: Date): Promise<number> {
+  const cards = await db.account.findMany({
+    where: {
+      type: "credit_card",
+      archivedAt: null,
+      statementDay: { not: null },
+      dueDay: { not: null },
+      user: { notificationsEnabled: true },
+    },
+    select: {
+      id: true,
+      userId: true,
+      name: true,
+      openingBalance: true,
+      statementDay: true,
+      dueDay: true,
+      user: { select: { currency: true, locale: true } },
+    },
+  });
+  const notifications: Prisma.NotificationCreateManyInput[] = [];
+  for (let offset = 0; offset < cards.length; offset += 8) {
+    await Promise.all(
+      cards.slice(offset, offset + 8).map(async (card) => {
+        const { id, userId, statementDay, dueDay, user } = card;
+        if (!statementDay || !dueDay) return;
+        const { closed, due } = statementDates(statementDay, dueDay, today);
+        if (due > daysAfter(today, 5)) return;
+        const [balances, charges] = await Promise.all([
+          readBalances(db, userId, [card]),
+          db.transaction.aggregate({
+            where: {
+              userId,
+              accountId: id,
+              type: { not: "income" },
+              status: "confirmed",
+              date: { gt: closed },
+            },
+            _sum: { amount: true },
+          }),
+        ]);
+        const owed = statementOwed(
+          balances.get(id) ?? 0,
+          charges._sum.amount ?? 0,
+        );
+        if (!owed) return;
+        const format = new Intl.NumberFormat(user.locale, {
+          style: "currency",
+          currency: user.currency,
+        });
+        const digits = format.resolvedOptions().maximumFractionDigits ?? 2;
+        const late = due < today;
+        const day = dayString(due);
+        notifications.push({
+          userId,
+          kind: "card",
+          dedupeKey: `card:${id}:${day}:${late ? "late" : "due"}`,
+          message: `${card.name} payment of ${format.format(owed / 10 ** digits)} ${late ? "was" : "is"} due ${day === dayString(today) ? "today" : `on ${day}`}.`,
+        });
+      }),
+    );
+  }
+  return writeNotifications(notifications);
+}
+
 async function writeNotifications(
   notifications: Prisma.NotificationCreateManyInput[],
 ) {
@@ -500,7 +566,7 @@ async function createBudgetAlerts(today: Date): Promise<number> {
             }),
             db.category.findMany({
               where: { userId, type: "expense" },
-              select: { id: true, name: true },
+              select: { id: true, name: true, parentId: true },
             }),
             db.recurringRule.findMany({
               where: { userId, active: true, type: "expense" },
@@ -517,12 +583,13 @@ async function createBudgetAlerts(today: Date): Promise<number> {
           ],
           { isolationLevel: "RepeatableRead" },
         );
-        const totals = monthlyExpenseTotals(expenses);
+        const parents = categoryParents(categories);
+        const totals = monthlyExpenseTotals(expenses, parents);
         const categoryNames = new Map(
           categories.map((category) => [category.id, category.name]),
         );
         const alerts: Prisma.NotificationCreateManyInput[] = [];
-        for (const budget of calculateBudgets(budgets, expenses)) {
+        for (const budget of calculateBudgets(budgets, expenses, parents)) {
           if (budget.month !== monthValue) continue;
           const total =
             totals.get(budgetKey(monthValue, budget.categoryId)) ?? 0;
@@ -560,10 +627,11 @@ async function createBudgetAlerts(today: Date): Promise<number> {
 
 export async function sendFinanceReminders(now = new Date()) {
   const today = dayAt(now);
-  const [bills, budgets, funds] = await Promise.all([
+  const [bills, budgets, funds, cards] = await Promise.all([
     createBillReminders(today),
     createBudgetAlerts(today),
     createFundsWarnings(today),
+    createCardReminders(today),
   ]);
-  return { bills, budgets, funds };
+  return { bills, budgets, funds, cards };
 }

@@ -2,7 +2,7 @@ import { randomInt } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { Prisma } from "@/generated/prisma/client";
 import { balanceChanges } from "@/lib/finance/balance";
-import { checkFunds } from "@/lib/finance/funds";
+import { checkFunds, readBalances } from "@/lib/finance/funds";
 import { db } from "@/lib/db";
 import { reconcile } from "./reconcile";
 import { HttpError } from "@/lib/http";
@@ -63,7 +63,7 @@ export function isWriteConflict(error: unknown): boolean {
 export async function serializable<T>(
   work: (tx: Tx) => Promise<T>,
   {
-    attempts = 5,
+    attempts = 8,
     timeout = 12_000,
     maxWait,
   }: { attempts?: number; timeout?: number; maxWait?: number } = {},
@@ -78,7 +78,7 @@ export async function serializable<T>(
     } catch (error) {
       if (!isWriteConflict(error) || attempt + 1 >= attempts) throw error;
       // Wait a little longer each time so the same changes do not collide again.
-      await wait(randomInt(10, 40 * 2 ** attempt));
+      await wait(randomInt(10, Math.min(500, 40 * 2 ** attempt)));
     }
   }
 }
@@ -197,8 +197,94 @@ async function copyBudget(tx: Tx, userId: string, monthValue: string) {
   return { copied: inserted.count };
 }
 
+async function reservedIn(tx: Tx, userId: string, accountId: string) {
+  const { _sum } = await tx.goalContribution.aggregate({
+    where: { userId, accountId },
+    _sum: { amount: true },
+  });
+  return _sum.amount ?? 0;
+}
+
+// Savings stay in the wallet, so they can only use money not already set aside.
+async function requireUnreserved(
+  tx: Tx,
+  userId: string,
+  accountId: string,
+  amount: number,
+) {
+  const account = await tx.account.findFirst({
+    where: { ...owned(userId, accountId), archivedAt: null },
+    select: { id: true, name: true, type: true, openingBalance: true },
+  });
+  if (!account)
+    throw new FinanceAccessError("Finance resource is unavailable.");
+  if (account.type === "credit_card")
+    throw new HttpError(400, "Choose a wallet that is not a credit card.");
+  const balances = await readBalances(tx, userId, [account]);
+  const free =
+    (balances.get(account.id) ?? 0) -
+    (await reservedIn(tx, userId, account.id));
+  if (free < amount)
+    throw new HttpError(
+      422,
+      `${account.name} does not have enough money that is not already set aside.`,
+    );
+}
+
+async function linkGoal(tx: Tx, userId: string, action: Action<"goal.link">) {
+  const where = { userId, goalId: action.id, accountId: null };
+  if (
+    !(await tx.savingsGoal.findFirst({
+      where: owned(userId, action.id),
+      select: { id: true },
+    }))
+  )
+    throw new FinanceAccessError("Finance resource is unavailable.");
+  const { _sum } = await tx.goalContribution.aggregate({
+    where,
+    _sum: { amount: true },
+  });
+  await requireUnreserved(tx, userId, action.accountId, _sum.amount ?? 0);
+  await tx.goalContribution.updateMany({
+    where,
+    data: { accountId: action.accountId },
+  });
+  return { id: action.id };
+}
+
+async function saveAccount(
+  tx: Tx,
+  userId: string,
+  action: Action<"account.save">,
+) {
+  const { id, name, type, openingBalance } = action;
+  const card = type === "credit_card";
+  const data = {
+    name,
+    type,
+    openingBalance,
+    statementDay: card ? (action.statementDay ?? null) : null,
+    dueDay: card ? (action.dueDay ?? null) : null,
+  };
+  if (!id)
+    return tx.account.create({
+      data: { ...data, userId },
+      select: { id: true },
+    });
+  if (card && (await reservedIn(tx, userId, id)) > 0)
+    throw new HttpError(
+      409,
+      "This wallet holds savings. Withdraw them from your goals first.",
+    );
+  requireUpdated(
+    await tx.account.updateMany({ where: owned(userId, id), data }),
+  );
+  return { id };
+}
+
 async function fundGoal(tx: Tx, userId: string, action: Action<"goal.fund">) {
-  const where = { userId, goalId: action.id };
+  const accountId = action.accountId ?? null;
+  const where = { userId, goalId: action.id, accountId };
   const goal = await tx.savingsGoal.findFirst({
     where: owned(userId, action.id),
     select: { id: true },
@@ -215,7 +301,8 @@ async function fundGoal(tx: Tx, userId: string, action: Action<"goal.fund">) {
     });
     if ((balance._sum.amount ?? 0) + action.amount < 0)
       throw new HttpError(409, "This goal has insufficient savings.");
-  }
+  } else if (accountId)
+    await requireUnreserved(tx, userId, accountId, action.amount);
   return tx.goalContribution.create({
     data: { ...where, amount: action.amount, date },
     select: { id: true },
@@ -491,22 +578,14 @@ async function applyFinanceAction(
       return approveMany(tx, userId, action.ids);
     case "account.reconcile":
       return reconcile(tx, userId, action);
-    case "account.save": {
-      const { name, type, openingBalance } = action;
-      if (!action.id)
-        return tx.account.create({
-          data: { userId, name, type, openingBalance },
-          select: { id: true },
-        });
-      requireUpdated(
-        await tx.account.updateMany({
-          where: owned(userId, action.id),
-          data: { name, type, openingBalance },
-        }),
-      );
-      return { id: action.id };
-    }
+    case "account.save":
+      return saveAccount(tx, userId, action);
     case "account.archive":
+      if ((await reservedIn(tx, userId, action.id)) > 0)
+        throw new HttpError(
+          409,
+          "This wallet holds savings. Withdraw them from your goals first.",
+        );
       requireUpdated(
         await tx.account.updateMany({
           where: owned(userId, action.id),
@@ -562,6 +641,8 @@ async function applyFinanceAction(
       return {};
     case "goal.fund":
       return fundGoal(tx, userId, action);
+    case "goal.link":
+      return linkGoal(tx, userId, action);
     case "rule.save":
       return saveRule(tx, userId, action);
     case "rule.delete": {
