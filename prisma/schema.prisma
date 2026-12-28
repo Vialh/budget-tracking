@@ -121,6 +121,8 @@ model Account {
   name               String          @db.VarChar(40)
   type               AccountType
   openingBalance     Int             @default(0)
+  statementDay       Int?
+  dueDay             Int?
   archivedAt         DateTime?
   createdAt          DateTime        @default(now())
   user               User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -129,6 +131,7 @@ model Account {
   incoming           Transaction[]   @relation("EntryDestination")
   recurring          RecurringRule[] @relation("RuleAccount")
   recurringIncoming  RecurringRule[] @relation("RuleDestination")
+  contributions      GoalContribution[]
 
   @@unique([userId, id])
 }
@@ -264,13 +267,16 @@ model GoalContribution {
   id     String      @id @default(uuid()) @db.Uuid
   userId String      @db.Uuid
   goalId String      @db.Uuid
+  accountId String?  @db.Uuid
   amount Int
   date   DateTime    @db.Date
   user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal   SavingsGoal @relation(fields: [userId,goalId], references: [userId,id], onDelete: Cascade)
+  account Account?   @relation(fields: [userId,accountId], references: [userId,id], onDelete: NoAction)
 
   @@index([userId,date])
   @@index([userId,goalId])
+  @@index([userId,accountId])
 }
 
 model CategoryRule {

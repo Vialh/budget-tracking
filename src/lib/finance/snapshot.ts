@@ -1,7 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { calculateBudgets } from "./budget-math";
+import { calculateBudgets, categoryParents } from "./budget-math";
 import {
   financeDate,
   type FinanceSnapshot,
@@ -182,6 +182,8 @@ export async function loadFinanceSnapshot(
           name: true,
           type: true,
           openingBalance: true,
+          statementDay: true,
+          dueDay: true,
           reconciliations: {
             where: { userId },
             orderBy: { createdAt: "desc" },
@@ -228,8 +230,8 @@ export async function loadFinanceSnapshot(
       }),
       db.goalContribution.groupBy({
         where,
-        by: ["goalId"],
-        orderBy: { goalId: "asc" },
+        by: ["goalId", "accountId"],
+        orderBy: [{ goalId: "asc" }, { accountId: "asc" }],
         _sum: { amount: true },
       }),
       db.notification.findMany({
@@ -298,12 +300,21 @@ export async function loadFinanceSnapshot(
       item.accountId,
       (balances.get(item.accountId) ?? 0) + (item._sum?.adjustment ?? 0),
     );
-  const goalBalances = new Map(
-    contributions.map((contribution) => [
-      contribution.goalId,
-      contribution._sum?.amount ?? 0,
-    ]),
-  );
+  const goalWallets = new Map<
+    string,
+    { accountId: string | null; amount: number }[]
+  >();
+  const reserved = new Map<string, number>();
+  for (const { goalId, accountId, _sum } of contributions) {
+    const amount = _sum?.amount ?? 0;
+    if (!amount) continue;
+    goalWallets.set(goalId, [
+      ...(goalWallets.get(goalId) ?? []),
+      { accountId, amount },
+    ]);
+    if (accountId)
+      reserved.set(accountId, (reserved.get(accountId) ?? 0) + amount);
+  }
   for (const entry of accountActivity) {
     const amount = entry._sum?.amount ?? 0;
     balances.set(
@@ -331,6 +342,7 @@ export async function loadFinanceSnapshot(
       })),
       archivedAt: account.archivedAt?.toISOString() ?? null,
       balance: balances.get(account.id) ?? 0,
+      reserved: reserved.get(account.id) ?? 0,
     })),
     categories,
     ...toTransactionPage(entries, limit),
@@ -341,11 +353,16 @@ export async function loadFinanceSnapshot(
         categoryId,
         amount: _sum?.amount ?? 0,
       })),
+      categoryParents(categories),
     ),
     goals: goals.map((goal) => ({
       ...goal,
       deadline: goal.deadline?.toISOString() ?? null,
-      balance: goalBalances.get(goal.id) ?? 0,
+      balance: (goalWallets.get(goal.id) ?? []).reduce(
+        (sum, item) => sum + item.amount,
+        0,
+      ),
+      wallets: goalWallets.get(goal.id) ?? [],
     })),
     notifications: notifications.map((notification) => ({
       ...notification,

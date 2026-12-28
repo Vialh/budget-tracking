@@ -8,9 +8,16 @@ Budgetly is a personal budgeting app for tracking income, expenses, account tran
 - **Recurring entries** are created on their due date. Schedules set to "Record automatically" are confirmed straight away, unless the wallet cannot cover the payment, a matching entry already exists within three days, or the wallet was reconciled after the due date. Those wait under Needs review.
 - **Categories** are filled in from saved merchant rules, then from the latest confirmed entry for that merchant.
 - **Repeating payments** are found from at least three evenly spaced entries with similar amounts, and offered as schedules.
-- **Alerts** cover upcoming bills, wallets that may not cover a bill, budget levels and a spending pace that would pass the monthly budget.
+- **Alerts** cover upcoming bills, credit card payments, wallets that may not cover a bill, budget levels and a spending pace that would pass the monthly budget.
 
 The daily jobs run at 01:10 and 01:30 UTC. Open pages refresh when you return to them.
+
+## How spendable money is worked out
+
+- Savings goals set money aside inside a wallet. The wallet balance does not change, but the money is left out of "Safe to spend". Savings recorded before wallets were supported stay unlinked until you link them.
+- "Safe to spend" is the lower of what remains in the monthly budget and what remains in your wallets after savings, credit card debt and bills due this month.
+- Subcategory spending counts toward the parent category's budget.
+- A credit card with a statement day and due day shows the unpaid part of its last statement. Later purchases are not due until the next one.
 
 ## Run locally
 

@@ -277,19 +277,49 @@ export function BudgetEditor({
   );
 }
 
+type GoalMode = "deposit" | "withdraw" | "link";
+
+const unlinkedIn = (goal?: Goal) =>
+  goal?.wallets.find((item) => item.accountId === null)?.amount ?? 0;
+
 function GoalEditor({
   goal,
+  accounts,
+  money,
   currency,
   mutate,
   onClose,
   fund,
 }: {
   goal?: Goal;
+  accounts: Account[];
+  money: Money;
   currency: string;
   mutate: Mutate;
   onClose: () => void;
-  fund?: "deposit" | "withdraw";
+  fund?: GoalMode;
 }) {
+  const wallets = accounts.filter(
+    (item) => !item.archivedAt && item.type !== "credit_card",
+  );
+  const free = (item: Account) => Math.max(0, item.balance - item.reserved);
+  const sources =
+    fund === "withdraw"
+      ? (goal?.wallets ?? [])
+          .filter((item) => item.amount > 0)
+          .map((item) => ({
+            id: item.accountId ?? "",
+            label:
+              (accounts.find((entry) => entry.id === item.accountId)?.name ??
+                "Not linked to a wallet") +
+              " · " +
+              money(item.amount) +
+              " saved",
+          }))
+      : wallets.map((item) => ({
+          id: item.id,
+          label: item.name + " · " + money(free(item)) + " free",
+        }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -315,7 +345,9 @@ function GoalEditor({
           : fund === "withdraw"
             ? "Withdraw savings"
             : goal
-              ? "Edit savings goal"
+              ? fund === "link"
+                ? "Link savings to a wallet"
+                : "Edit savings goal"
               : "New savings goal"
       }
       description={fund ? goal?.name : undefined}
@@ -323,22 +355,29 @@ function GoalEditor({
     >
       <Toolbar
         onSubmit={(data) =>
-          fund && goal
+          fund === "link" && goal
             ? perform({
-                action: "goal.fund",
+                action: "goal.link",
                 id: goal.id,
-                amount:
-                  (fund === "withdraw" ? -1 : 1) *
-                  minorUnits(data.get("amount"), currency),
+                accountId: String(data.get("accountId")),
               })
-            : perform({
-                action: "goal.save",
-                id: goal?.id,
-                name: String(data.get("name") ?? ""),
-                target: minorUnits(data.get("amount"), currency),
-                deadline: String(data.get("deadline") ?? "") || undefined,
-                icon: String(data.get("icon") ?? "target"),
-              })
+            : fund && goal
+              ? perform({
+                  action: "goal.fund",
+                  id: goal.id,
+                  amount:
+                    (fund === "withdraw" ? -1 : 1) *
+                    minorUnits(data.get("amount"), currency),
+                  accountId: String(data.get("accountId") ?? "") || undefined,
+                })
+              : perform({
+                  action: "goal.save",
+                  id: goal?.id,
+                  name: String(data.get("name") ?? ""),
+                  target: minorUnits(data.get("amount"), currency),
+                  deadline: String(data.get("deadline") ?? "") || undefined,
+                  icon: String(data.get("icon") ?? "target"),
+                })
         }
         busy={busy}
         error={error}
@@ -347,7 +386,9 @@ function GoalEditor({
             ? "Add funds"
             : fund === "withdraw"
               ? "Withdraw funds"
-              : "Save goal"
+              : fund === "link"
+                ? "Link savings"
+                : "Save goal"
         }
       >
         {!fund && (
@@ -361,14 +402,37 @@ function GoalEditor({
             />
           </Field>
         )}
-        <Field
-          label={(fund ? "Amount" : "Target amount") + " (" + currency + ")"}
-        >
-          <AmountInput
-            currency={currency}
-            value={fund ? undefined : goal?.target}
-          />
-        </Field>
+        {fund !== "link" && (
+          <Field
+            label={(fund ? "Amount" : "Target amount") + " (" + currency + ")"}
+          >
+            <AmountInput
+              currency={currency}
+              value={fund ? undefined : goal?.target}
+            />
+          </Field>
+        )}
+        {fund && (
+          <>
+            <Field label={fund === "withdraw" ? "Take from" : "Keep it in"}>
+              <select name="accountId" required={fund !== "withdraw"}>
+                {sources.map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <p className="bd-form-note">
+              {fund === "withdraw"
+                ? "The money becomes free to spend again. Your wallet balance stays the same."
+                : (fund === "link"
+                    ? money(unlinkedIn(goal)) + " will be"
+                    : "The money is") +
+                  " set aside in this wallet and left out of what is safe to spend. Your wallet balance stays the same."}
+            </p>
+          </>
+        )}
         {!fund && (
           <>
             <Field label="Target date (optional)">
@@ -433,7 +497,7 @@ export function Goals({
   const [today] = useState(() => new Date());
   const [editor, setEditor] = useState<{
     goal?: Goal;
-    fund?: "deposit" | "withdraw";
+    fund?: GoalMode;
   } | null>(null);
   return (
     <>
@@ -515,6 +579,15 @@ export function Goals({
                     Set aside {money(monthly)} each month to meet your goal.
                   </p>
                 ) : null}
+                {unlinkedIn(goal) > 0 && (
+                  <button
+                    type="button"
+                    className="bd-text-action"
+                    onClick={() => setEditor({ goal, fund: "link" })}
+                  >
+                    Link {money(unlinkedIn(goal))} to a wallet
+                  </button>
+                )}
                 <div className="bd-goal-actions">
                   <button
                     type="button"
@@ -560,6 +633,8 @@ export function Goals({
       {editor && (
         <GoalEditor
           currency={snapshot.user.currency}
+          accounts={snapshot.accounts}
+          money={money}
           {...editor}
           mutate={mutate}
           onClose={() => setEditor(null)}

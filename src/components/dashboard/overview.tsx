@@ -10,6 +10,7 @@ import {
   ChevronDown,
   CircleAlert,
   Clock3,
+  CreditCard,
   Plus,
   Target,
   Wallet,
@@ -53,7 +54,10 @@ import { monthOutlook, type MonthOutlook } from "@/lib/finance/forecast";
 import { detectRecurring } from "@/lib/finance/patterns";
 import { utcDate } from "@/lib/finance/schedule";
 import type { Mutate } from "./ui";
-import { TransactionRows } from "./transactions";
+import { TransactionRows, type TransactionPreset } from "./transactions";
+import { spendableCash } from "@/lib/finance/available";
+import { categoryParents } from "@/lib/finance/budget-math";
+import { statementDates, statementOwed } from "@/lib/finance/cards";
 
 function categorySpend(snapshot: Snapshot, month: string) {
   const amounts = new Map<string | null, number>();
@@ -77,10 +81,45 @@ function categorySpend(snapshot: Snapshot, month: string) {
 
 function budgetFor(snapshot: Snapshot, month: string) {
   const budgets = snapshot.budgets.filter((item) => item.month === month);
+  const parents = categoryParents(snapshot.categories);
+  const budgeted = new Set(budgets.map((item) => item.categoryId));
+  // A subcategory limit is already part of its parent's limit.
   return (
     budgets.find((item) => item.categoryId === null)?.effectiveLimit ??
-    budgets.reduce((sum, item) => sum + item.effectiveLimit, 0)
+    budgets
+      .filter((item) => !budgeted.has(parents.get(item.categoryId ?? "") ?? ""))
+      .reduce((sum, item) => sum + item.effectiveLimit, 0)
   );
+}
+
+function cardsDue(snapshot: Snapshot, today: string) {
+  return snapshot.accounts
+    .flatMap((card) => {
+      if (
+        card.type !== "credit_card" ||
+        card.archivedAt ||
+        !card.statementDay ||
+        !card.dueDay
+      )
+        return [];
+      const { closed, due } = statementDates(
+        card.statementDay,
+        card.dueDay,
+        utcDate(today),
+      );
+      const charges = snapshot.transactions
+        .filter(
+          (item) =>
+            item.accountId === card.id &&
+            item.type !== "income" &&
+            item.status === "confirmed" &&
+            new Date(item.date) > closed,
+        )
+        .reduce((sum, item) => sum + item.amount, 0);
+      const owed = statementOwed(card.balance, charges);
+      return owed ? [{ card, owed, due: due.toISOString() }] : [];
+    })
+    .sort((a, b) => a.due.localeCompare(b.due));
 }
 
 function MonthPicker({
@@ -554,10 +593,13 @@ function OutlookCard({
 function UpcomingBills({
   snapshot,
   money,
+  onPay,
 }: {
   snapshot: Snapshot;
   money: Money;
+  onPay: (preset: TransactionPreset) => void;
 }) {
+  const cards = cardsDue(snapshot, localDay());
   const items = snapshot.rules
     .filter((item) => item.active && item.type === "expense")
     .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))
@@ -576,8 +618,37 @@ function UpcomingBills({
         </Link>
       }
     >
-      {items.length ? (
+      {items.length || cards.length ? (
         <div className="bd-list">
+          {cards.map(({ card, owed, due }) => (
+            <div className="bd-list-row" key={card.id}>
+              <span className="bd-stat-icon kind-rose">
+                <CreditCard size={17} />
+              </span>
+              <div>
+                <strong>{card.name}</strong>
+                <small>
+                  {due.slice(0, 10) < localDay() ? "Was due" : "Due"}{" "}
+                  {dateLabel(due, undefined, snapshot.user.locale)} ·{" "}
+                  {money(owed)}
+                </small>
+              </div>
+              <button
+                type="button"
+                className="bd-button bd-secondary"
+                aria-label={"Pay " + card.name}
+                onClick={() =>
+                  onPay({
+                    type: "transfer",
+                    amount: owed,
+                    transferAccountId: card.id,
+                  })
+                }
+              >
+                Pay
+              </button>
+            </div>
+          ))}
           {items.map((bill) => (
             <div className="bd-list-row" key={bill.id}>
               <span className="bd-stat-icon kind-purple">
@@ -650,6 +721,7 @@ export function Home({
   onAdd,
   onEdit,
   onBudget,
+  onPay,
   securityPrompt,
 }: {
   snapshot: Snapshot;
@@ -659,6 +731,7 @@ export function Home({
   onAdd: () => void;
   onEdit: (transaction: Transaction) => void;
   onBudget: () => void;
+  onPay: (preset: TransactionPreset) => void;
   mutate: Mutate;
   securityPrompt?: ReactNode;
 }) {
@@ -667,7 +740,12 @@ export function Home({
   const current = totals(monthTransactions(snapshot, month));
   const budget = budgetFor(snapshot, liveMonth);
   const outlook = outlookFor(snapshot, localDay(now));
-  const left = Math.max(0, budget - outlook.spent - outlook.upcoming);
+  const budgetLeft = Math.max(0, budget - outlook.spent - outlook.upcoming);
+  const cashLeft = Math.max(
+    0,
+    spendableCash(snapshot.accounts) - outlook.upcoming,
+  );
+  const left = Math.min(budgetLeft, cashLeft);
   const pending = snapshot.transactions.filter(
     (item) => item.status === "pending",
   ).length;
@@ -735,6 +813,9 @@ export function Home({
                 (days === 1 ? "day" : "days") +
                 (outlook.upcoming
                   ? ", after " + money(outlook.upcoming) + " in bills"
+                  : "") +
+                (cashLeft < budgetLeft
+                  ? ". Limited by the money in your wallets after savings and card debt."
                   : "")
               : "Set a monthly budget to see your daily amount."}
           </p>
@@ -804,7 +885,7 @@ export function Home({
         </Card>
         <div className="bd-stack">
           <OutlookCard outlook={outlook} budget={budget} money={money} />
-          <UpcomingBills snapshot={snapshot} money={money} />
+          <UpcomingBills snapshot={snapshot} money={money} onPay={onPay} />
           <Card
             title="Savings goals"
             action={
@@ -849,6 +930,9 @@ export function Home({
                   <div>
                     <strong>{account.name}</strong>
                     <small>{money(account.balance)}</small>
+                    {account.reserved > 0 && (
+                      <small>{money(account.reserved)} set aside</small>
+                    )}
                     <ReconcileBalance
                       account={account}
                       user={snapshot.user}
@@ -887,7 +971,12 @@ export function Analytics({
   const [exportError, setExportError] = useState("");
   const [dismissed, setDismissed] = useState<string[]>([]);
   const parts = categorySpend(snapshot, month);
-  const byCategory = new Map(parts.map((part) => [part.id, part.value]));
+  const parents = categoryParents(snapshot.categories);
+  const byCategory = new Map<string | null, number>();
+  for (const part of parts) {
+    for (const id of [part.id, parents.get(part.id ?? "")])
+      if (id) byCategory.set(id, (byCategory.get(id) ?? 0) + part.value);
+  }
   const budgets = snapshot.budgets.filter((item) => item.month === month);
   const current = monthTransactions(snapshot, month);
   const previous = localDay(monthDate(month, -1)).slice(0, 7);

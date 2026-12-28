@@ -52,6 +52,11 @@ const types = [
   ["income", "Income"],
   ["transfer", "Transfer"],
 ] as const;
+export type TransactionPreset = {
+  type: Transaction["type"];
+  amount: number;
+  transferAccountId: string;
+};
 type QuickMode = "manual" | "paste" | "screenshot" | "receipt";
 type QuickFields = {
   merchant: string;
@@ -125,15 +130,17 @@ export function TransactionEditor({
   mutate,
   onClose,
   transaction,
+  preset,
 }: {
   snapshot: Snapshot;
   mutate: Mutate;
   onClose: () => void;
   transaction?: Transaction;
+  preset?: TransactionPreset;
 }) {
   const [mode, setMode] = useState<QuickMode>("manual");
   const [type, setType] = useState<Transaction["type"]>(
-    transaction?.type ?? "expense",
+    transaction?.type ?? preset?.type ?? "expense",
   );
   const [source, setSource] = useState<"manual" | "paste" | "receipt">(
     "manual",
@@ -172,12 +179,17 @@ export function TransactionEditor({
   } = useForm<QuickFields>({
     defaultValues: {
       merchant: transaction?.merchant ?? "",
-      amount: majorUnits(transaction?.amount, currency),
+      amount: majorUnits(transaction?.amount ?? preset?.amount, currency),
       date: transaction?.date.slice(0, 10) ?? localDay(),
       note: transaction?.note ?? "",
-      accountId: displayAccount(transaction?.accountId),
+      accountId: displayAccount(
+        preset
+          ? accounts.find((item) => item.type !== "credit_card")?.id
+          : transaction?.accountId,
+      ),
       categoryId: displayCategory(transaction?.categoryId),
-      transferAccountId: transaction?.transferAccountId ?? "",
+      transferAccountId:
+        transaction?.transferAccountId ?? preset?.transferAccountId ?? "",
       remember: false,
     },
   });
@@ -232,7 +244,7 @@ export function TransactionEditor({
     if (suggestion) setValue("categoryId", suggestion);
   }
   useEffect(() => {
-    if (transaction) return;
+    if (transaction || preset) return;
     const previous = lastUsed(snapshot.user.id, "expense");
     const previousAccount = accounts.find(
       (account) => account.id === previous.accountId,
@@ -578,6 +590,18 @@ export function TransactionEditor({
               )}
             </p>
           )}
+          {wallet &&
+            !short &&
+            amount > 0 &&
+            (changes.get(wallet.id) ?? 0) < 0 &&
+            wallet.reserved > 0 &&
+            wallet.balance + (changes.get(wallet.id) ?? 0) <
+              wallet.reserved && (
+              <p className="bd-form-note" role="status">
+                This uses money set aside for your savings goals in{" "}
+                {wallet.name}.
+              </p>
+            )}
           {short && (
             <p className="bd-error" role="alert">
               Insufficient funds in {short.name}. This change would leave you{" "}

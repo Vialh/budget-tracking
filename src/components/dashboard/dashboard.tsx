@@ -33,7 +33,11 @@ import type {
 import { Analytics, Home } from "./overview";
 import { BudgetEditor, Goals, Onboarding } from "./planning";
 import { Profile } from "./profile";
-import { TransactionEditor, Transactions } from "./transactions";
+import {
+  TransactionEditor,
+  Transactions,
+  type TransactionPreset,
+} from "./transactions";
 import {
   currentMonth,
   currencyFormatter,
@@ -96,9 +100,10 @@ export default function Dashboard({ view }: { view: View }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loadError, setLoadError] = useState("");
   const [month, setMonth] = useState(currentMonth);
-  const [quick, setQuick] = useState<{ transaction?: Transaction } | null>(
-    null,
-  );
+  const [quick, setQuick] = useState<{
+    transaction?: Transaction;
+    preset?: TransactionPreset;
+  } | null>(null);
   const [budget, setBudget] = useState<{
     budget?: Budget;
     month: string;
@@ -486,6 +491,7 @@ export default function Dashboard({ view }: { view: View }) {
                     onAdd={onAdd}
                     onEdit={onEdit}
                     onBudget={onBudget}
+                    onPay={(preset) => setQuick({ preset })}
                     securityPrompt={
                       suggestAuthenticator && (
                         <div className="bd-alert">
@@ -603,6 +609,7 @@ export default function Dashboard({ view }: { view: View }) {
         <TransactionEditor
           snapshot={snapshot}
           transaction={quick.transaction}
+          preset={quick.preset}
           mutate={mutate}
           onClose={() => setQuick(null)}
         />
